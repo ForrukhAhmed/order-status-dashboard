@@ -50,6 +50,25 @@ body.viewer nav button[data-tab="form"],body.viewer nav button[data-tab="set"]{d
 body.viewer .admin-only{display:none!important}
 #authbar #savestat{margin-right:auto;opacity:.9}
 .c .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dw{overflow:auto;max-width:100%;max-height:75vh;border:1px solid var(--bd);border-radius:8px}
+.dw table{font-size:12px}
+.dw th,.dw td{padding:4px 6px}
+.dw th{white-space:normal;line-height:1.15;z-index:3;vertical-align:bottom}
+.dw td input,.dw td select{max-width:100%}
+.dw td.f2{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+@media (min-width:900px){
+.dw td.f,.dw th.f{position:sticky}
+.dw td.f{background:var(--card);z-index:2}
+.dw th.f{background:var(--bg);z-index:5}
+.dw .f1{left:0;min-width:84px;max-width:84px}
+.dw .f2{left:84px;min-width:150px;max-width:150px}
+.dw .f3{left:234px;min-width:56px;max-width:56px}
+.dw .f4{left:290px;min-width:108px;max-width:108px;box-shadow:2px 0 0 var(--bd)}
+.dw tr.inc td.f{background:var(--inc)}
+.dw tr.dup td.f{background:#f6d9d6}
+}
+@media (min-width:900px) and (prefers-color-scheme:dark){:root:not([data-theme="light"]) .dw tr.dup td.f{background:#4a2420}}
+:root[data-theme="dark"] .dw tr.dup td.f{background:#4a2420}
 </style></head><body>
 <header><h1>ORDER STATUS DASHBOARD</h1><p>Orders, shipments, yarn booking, yarn purchase &amp; loan &mdash; one place</p>
 <div id="authbar"></div><nav id="nav"></nav></header>
@@ -72,7 +91,7 @@ const SUPABASE_URL='https://xokevhfijwrfvhwblwqj.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_tH1Wn394WuyVY9zaYefe7Q_CLQQsirU';
 const ADMIN_UID='dd086426-c4d0-408e-9e08-a8138b57cf0f';
 const LOWSTK=100; /* kg: er kom hole red mark */
-const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all'},EF={id:null};
+const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90},EF={id:null};
 const YN=[1,2,3,4,5,6];
 const FIELDS=['id','style','desc','dept','po','pack','pcs','opd','ship','act','cur','fob','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
 const NUMF=['pack','pcs','fob','cons'];
@@ -157,7 +176,7 @@ function loanPos(){const m={};S.pur.forEach(p=>{if(p.k==='buy')return;const key=
  return Object.values(m).map(r=>Object.assign(r,{owe:r.lin-r.rin,recv:r.lout-r.rout})).sort((a,b)=>a.sup.localeCompare(b.sup))}
 
 const TABS=[['dash','Dashboard'],['data','Data Entry'],['form','Entry Form'],['po','PO Lookup'],['yb','Yarn Booking'],['yp','Yarn Purchase & Loan'],['set','Settings']];
-function show(t){if(!isAdmin&&(t==='form'||t==='set'))t='dash';tab=t;$('#nav').innerHTML=TABS.filter(([i])=>isAdmin||!['form','set'].includes(i)).map(([i,l])=>`<button data-tab="${i}" class="${i===t?'on':''}${i==='yp'?' new':''}" onclick="show('${i}')">${l}</button>`).join('');IMSG='';V[t]();banner()}
+function show(t){if(!isAdmin&&(t==='form'||t==='set'))t='dash';tab=t;$('#nav').innerHTML=TABS.filter(([i])=>isAdmin||!['form','set'].includes(i)).map(([i,l])=>`<button data-tab="${i}" class="${i===t?'on':''}${i==='yp'?' new':''}" onclick="show('${i}')">${l}</button>`).join('');IMSG='';$('#main').style.maxWidth='';V[t]();if(t==='data')$('#main').style.maxWidth='none';banner()}
 
 /* ---------- Dashboard ---------- */
 function setF(k,v){F[k]=v;V.dash()}
@@ -202,11 +221,12 @@ const rows=L.slice(DE.pg*P,DE.pg*P+P).map(o=>{const mm=o.miss,has=k=>mm.includes
  const ref=(has('Consumption')||has('Yarn'))?refFor(o):null;
  const yc=A?`<select class="${has('Yarn')?'bad':''}" onchange="setY('${o.id}',1,this.value)">${opts(S.set.yarns,o.y1)}</select> <input type="number" step="any" class="${has('Yarn %')?'bad':''}" style="width:58px" value="${o.p1?+(o.p1*100).toFixed(2):''}" onchange="setP('${o.id}',1,this.value)">%`:(o.y1?esc(o.y1)+' '+(+(o.p1*100).toFixed(1))+'%':'-');
  const more=YN.slice(1).filter(n=>o['y'+n]).map(n=>`<br><span class="note">${esc(o['y'+n])} ${+(o['p'+n]*100).toFixed(1)}%</span>`).join('');
- return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td>${esc(o.style)}</td><td>${esc(o.desc)}</td><td>${esc(o.dept)}</td><td>${esc(o.po)}</td><td>${inp('opd','date',128,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',128)}</td><td>${inp('act','date',128)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="PO ${esc(ref.po)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
-$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;V.data();$('#dq').focus();$('#dq').setSelectionRange(99,99)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;V.data()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option value="inc"${DE.f==='inc'?' selected':''}>Incomplete only (${ninc})</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label>${A?`<button class="b" onclick="EF.id=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note">Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange rows) &nbsp;|&nbsp; Duplicate POs ${dups} (red rows)</span></div>
+ return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td class="f f1">${esc(o.style)}</td><td class="f f2" title="${esc(o.desc)}">${esc(o.desc)}</td><td class="f f3">${esc(o.dept)}</td><td class="f f4">${esc(o.po)}</td><td>${inp('opd','date',112,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',112)}</td><td>${inp('act','date',112)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="PO ${esc(ref.po)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
+$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;V.data();$('#dq').focus();$('#dq').setSelectionRange(99,99)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;V.data()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option value="inc"${DE.f==='inc'?' selected':''}>Incomplete only (${ninc})</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label><label>Zoom<select onchange="DE.z=+this.value;V.data()">${[60,70,80,90,100].map(z=>`<option value="${z}"${DE.z===z?' selected':''}>${z}%</option>`).join('')}</select></label>${A?`<button class="b" onclick="EF.id=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note">Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange rows) &nbsp;|&nbsp; Duplicate POs ${dups} (red rows)</span></div>
 ${A?'<p class="note">Orange row = info nai. Red border-wala ghor-e sorasori likhun, change hoye-i save hobe. Same style-er age-r order thakle "Auto-fill" button-e consumption o yarn ashe.</p>':''}
-${tbl(['Style','Description','Dept','PO','Order placed','Pack qty','Pcs/pack','Total pcs','Ship date','Actual ship','Cur','FOB','Value','Status','Cons. kg/dz','Yarn count & %','Yarn kg','Missing info',''],rows,[7,12,16])}
+${tblD(['Style','Description','Dept','PO','Order placed','Pack qty','Pcs/pack','Total pcs','Ship date','Actual ship','Cur','FOB','Value','Status','Cons. kg/dz','Yarn count & %','Yarn kg','Missing info',''],rows,[7,12,16])}
 <p class="note">Showing ${nf(L.length?DE.pg*P+1:0)}&ndash;${nf(Math.min(L.length,DE.pg*P+P))} of ${nf(L.length)} &nbsp; <button class="g" onclick="DE.pg=Math.max(0,DE.pg-1);V.data()">Prev</button> <button class="g" onclick="DE.pg=Math.min(${pgs-1},DE.pg+1);V.data()">Next</button></p>`};
+function tblD(h,rows,nc=[]){return `<div class="dw" style="zoom:${DE.z}%"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n ':''}${i<4?'f f'+(i+1):''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
 function setO(id,k,v){const o=S.orders.find(x=>x.id===id);if(!o)return;
  if(k==='ship'&&!v){alert('Ship date khali rakha jabe na');return rer()}
  if(NUMF.includes(k))v=v===''?'':(+v);
