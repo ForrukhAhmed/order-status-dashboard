@@ -91,7 +91,7 @@ const SUPABASE_URL='https://xokevhfijwrfvhwblwqj.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_tH1Wn394WuyVY9zaYefe7Q_CLQQsirU';
 const ADMIN_UID='dd086426-c4d0-408e-9e08-a8138b57cf0f';
 const LOWSTK=100; /* kg: er kom hole red mark */
-const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90},EF={id:null};
+const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90,yr:'All',mo:'All'},EF={id:null};
 const YN=[1,2,3,4,5,6];
 const FIELDS=['id','style','desc','dept','po','pack','pcs','opd','ship','act','cur','fob','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
 const NUMF=['pack','pcs','fob','cons'];
@@ -239,7 +239,11 @@ function autoO(id){const o=S.orders.find(x=>x.id===id);if(!o)return;const ref=re
  if(!o.cons)o.cons=ref.cons;if(!YN.some(n=>o['y'+n]))YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});if(!o.desc)o.desc=ref.desc;save('orders');rer()}
 function editO(id){EF.id=id;show('form')}
 function delO(id){const b=$('#x'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.orders=S.orders.filter(o=>o.id!==id);save('orders');V.data()}
-
+function expOrders(){if(!window.XLSX){alert('Excel library load hoyni (internet check korun)');return}
+const L=window.DEL||orders();
+const h=['Style No','Description','Dept','PO','Pack Qty','Pcs per Pack','Order Placement Date','Ship Date','Actual Ship Date','Currency','FOB per Pack','Consumption kg/dz',...YN.flatMap(n=>['Yarn '+n,'Yarn '+n+' %'])];
+const r=L.map(o=>[o.style,o.desc,o.dept,o.po,o.pack,o.pcs,o.opd,o.ship,o.act,o.cur,o.fob,o.cons,...YN.flatMap(n=>[o['y'+n]||'',o['y'+n]&&o['p'+n]!==''?+(o['p'+n]*100).toFixed(2):''])]);
+dl([h,...r],'orders_'+today()+'.xlsx','Orders')}
 /* ---------- Entry Form ---------- */
 V.form=()=>{const o=EF.id?orders().find(x=>x.id===EF.id):null,v=k=>o&&o[k]!=null?esc(o[k]):'',ys=['',...new Set([...S.set.yarns,...(o?YN.map(n=>o['y'+n]).filter(Boolean):[])])];
 const inp=(k,l,t='text',x='')=>`<label>${l}<input id="f_${k}" type="${t}" value="${v(k)}" ${x}></label>`;
