@@ -46,7 +46,7 @@ tr.low td{background:rgba(209,69,59,.14);color:var(--bad);font-weight:600}
 #authbar button{background:transparent;border:1px solid currentColor;color:inherit;border-radius:6px;padding:5px 10px;cursor:pointer}
 .login{max-width:420px;margin:8vh auto;padding:24px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 8px 30px #0001}
 .login h2{margin:0 0 8px}.login label{margin:12px 0}.login input{width:100%;padding:10px}.login .b{background:var(--ac);color:white;border:0;padding:10px 18px;border-radius:7px;cursor:pointer}
-body.viewer nav button[data-tab="form"],body.viewer nav button[data-tab="set"]{display:none}
+body.viewer nav button[data-tab="form"],body.viewer nav button[data-tab="set"],body.viewer nav button[data-tab="styles"]{display:none}
 body.viewer .admin-only{display:none!important}
 #authbar #savestat{margin-right:auto;opacity:.9}
 .c .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -82,7 +82,7 @@ const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const nf=(v,d=0)=>(+v||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const today=()=>new Date().toISOString().slice(0,10);
 const DEFSET={eur:1.1,yld:0.88,thr:1,asof:'',yarns:['20/s Cotton','24/s Cotton','26/s Cotton','28/s Cotton','30/s Cotton','34/s Cotton','10/s CVC','16/s CVC','75D','20/s Cotton Slub','20/s long Cotton Slub'],depts:['MAIN','NOOS','JUNIOR','LIC']};
-let S={orders:[],pur:[],set:JSON.parse(JSON.stringify(DEFSET))};
+let S={orders:[],pur:[],styles:[],set:JSON.parse(JSON.stringify(DEFSET))};
 let DB=null,saveT,tab='dash',CH={},currentUser=null,isAdmin=false,remoteReady=false,saving=false,lastHash='',IMSG='';
 const PEND=new Set();
 /* ====== Google Sheet storage: paste your Apps Script Web App URL here ====== */
@@ -91,9 +91,10 @@ const SUPABASE_URL='https://xokevhfijwrfvhwblwqj.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_tH1Wn394WuyVY9zaYefe7Q_CLQQsirU';
 const ADMIN_UID='dd086426-c4d0-408e-9e08-a8138b57cf0f';
 const LOWSTK=100; /* kg: er kom hole red mark */
-const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90,yr:'All',mo:'All'},EF={id:null};
-const YN=[1,2,3,4,5,6];
+const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90,yr:'All',mo:'All'},EF={id:null,prefill:null},ST={q:'',editId:null};
+const YN=[1,2,3,4,5,6,7,8];
 const FIELDS=['id','style','desc','dept','po','pack','pcs','opd','ship','act','cur','fob','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
+const STYLE_FIELDS=['id','style','desc','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
 const NUMF=['pack','pcs','fob','cons'];
 const p2=n=>String(n).padStart(2,'0');
 /* yarn transaction types: purchase + loan (nilam/dilam) + porishod (repayment) */
@@ -114,6 +115,8 @@ function pd(v){if(v===''||v==null)return '';
 const num=v=>{if(v===''||v==null)return '';if(typeof v==='number')return v;const s=String(v).replace(/,/g,'').trim();return s===''?'':+s};
 function toRow(o){const r={};FIELDS.forEach(k=>{let v=o[k];if(v==null)v='';if(/^p\d$/.test(k)){v=(v===''||!o['y'+k[1]])?'':+(+v*100).toFixed(4)}r[k]=v});return r}
 function fromRow(r){const o={};FIELDS.forEach(k=>{let v=r[k];if(v==null)v='';if(NUMF.includes(k))v=v===''?'':(+v||0);else if(/^p\d$/.test(k))v=v===''?'':+((+v||0)/100).toFixed(6);else if(k==='opd'||k==='ship'||k==='act')v=pd(v)||'';else v=String(v).trim();o[k]=v});return o}
+function toStyleRow(st){const r={};STYLE_FIELDS.forEach(k=>{let v=st[k];if(v==null)v='';if(/^p\d$/.test(k)){v=(v===''||!st['y'+k[1]])?'':+(+v*100).toFixed(4)}r[k]=v});return r}
+function fromStyleRow(r){const o={};STYLE_FIELDS.forEach(k=>{let v=r[k];if(v==null)v='';if(k==='cons')v=v===''?'':(+v||0);else if(/^p\d$/.test(k))v=v===''?'':+((+v||0)/100).toFixed(6);else v=String(v).trim();o[k]=v});return o}
 /* In-house date + loan type are stored inside the existing "ref" column as " ¦k=lin ¦ih=2026-11-20" so the Google Apps Script needs no change */
 const toP=p=>{let r=String(p.ref||'');if(p.k&&p.k!=='buy')r+=' ¦k='+p.k;if(p.ih)r+=' ¦ih='+p.ih;return{id:p.id||'',d:p.d||'',y:p.y||'',sup:p.sup||'',ref:r,qty:+p.qty||0}};
 const fromP=r=>{const parts=String(r.ref==null?'':r.ref).split('¦'),o={id:String(r.id||'').trim(),d:pd(r.d)||'',y:String(r.y==null?'':r.y).trim(),sup:String(r.sup==null?'':r.sup).trim(),ref:parts[0].trim(),qty:+r.qty||0,k:'buy',ih:''};
@@ -123,7 +126,7 @@ const toSet=s=>({eur:String(s.eur),yld:String(s.yld),thr:String(s.thr),asof:s.as
 function parseSet(r){const d=DEFSET,o={},has=k=>r[k]!==undefined&&r[k]!=='';const l=s=>String(s||'').split('|').map(x=>x.trim()).filter(Boolean);
  o.eur=has('eur')?(+r.eur||d.eur):d.eur;o.yld=has('yld')?(+r.yld||d.yld):d.yld;o.thr=has('thr')?(+r.thr):d.thr;o.asof=pd(r.asof)||'';
  o.yarns=l(r.yarns).length?l(r.yarns):d.yarns.slice();o.depts=l(r.depts).length?l(r.depts):d.depts.slice();return o}
-const hashOf=r=>JSON.stringify([r.orders,r.pur,r.set]);
+const hashOf=r=>JSON.stringify([r.orders,r.pur,r.styles||[],r.set]);
 function setStat(t){const e=$('#savestat');if(e)e.textContent=t}
 async function gs(action,extra={}){
  if(!GS_URL||GS_URL.indexOf('PASTE')===0)throw new Error('Google Apps Script URL set kora hoyni (index.html-er GS_URL).');
@@ -131,19 +134,20 @@ async function gs(action,extra={}){
  const r=await fetch(GS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,token:data.session.access_token},extra))});
  const t=await r.text();try{return JSON.parse(t)}catch(e){throw new Error('Apps Script theke thik response ashe nai. Deploy "Anyone" access diye hoyeche kina dekhun.')}}
 function applyLoad(r){const used=new Set(),fix=(o,i,pre)=>{if(!o.id||used.has(o.id))o.id=pre+Date.now().toString(36)+i;used.add(o.id);return o};
- S.orders=(r.orders||[]).map(fromRow).map((o,i)=>fix(o,i,'m'));S.pur=(r.pur||[]).map(fromP).map((p,i)=>fix(p,i,'q'));S.set=parseSet(r.set||{});lastHash=hashOf(r)}
+ S.orders=(r.orders||[]).map(fromRow).map((o,i)=>fix(o,i,'m'));S.pur=(r.pur||[]).map(fromP).map((p,i)=>fix(p,i,'q'));S.styles=(r.styles||[]).map(fromStyleRow).map((st,i)=>fix(st,i,'s'));S.set=parseSet(r.set||{});lastHash=hashOf(r)}
 function loginView(msg=''){document.body.classList.remove('viewer');$('#nav').innerHTML='';$('#authbar').innerHTML='';$('#main').innerHTML=`<div class="login"><h2>Dashboard Login</h2><p class="note">Sign in with your assigned account to access the shared dashboard.</p><form onsubmit="signIn(event)"><label>Email<input id="loginEmail" type="email" required autocomplete="username"></label><label>Password<input id="loginPassword" type="password" required autocomplete="current-password"></label><button class="b" type="submit">Sign in</button></form><p class="msg neg" id="loginMsg">${esc(msg)}</p></div>`}
 async function signIn(e){e.preventDefault();const m=$('#loginMsg');m.textContent='Signing in...';const{error}=await DB.auth.signInWithPassword({email:$('#loginEmail').value.trim(),password:$('#loginPassword').value});if(error)m.textContent=error.message}
 async function signOut(){await DB.auth.signOut();currentUser=null;isAdmin=false;remoteReady=false;loginView('You have signed out.')}
 function authBar(){const role=isAdmin?'Admin':'Viewer';$('#authbar').innerHTML=`<span id="savestat"></span><span>${esc(currentUser.email||'')} · ${role}</span><button onclick="signOut()">Sign out</button>`}
 function save(...w){if(!isAdmin||!remoteReady)return;w.forEach(x=>PEND.add(x));setStat('Saving to Google Sheet...');clearTimeout(saveT);saveT=setTimeout(flush,500)}
 async function flush(){if(saving){saveT=setTimeout(flush,400);return}const w=[...PEND];PEND.clear();if(!w.length)return;saving=true;
- try{const b={};if(w.includes('orders'))b.orders=S.orders.map(toRow);if(w.includes('pur'))b.pur=S.pur.map(toP);if(w.includes('set'))b.set=toSet(S.set);
+ try{const b={};if(w.includes('orders'))b.orders=S.orders.map(toRow);if(w.includes('pur'))b.pur=S.pur.map(toP);if(w.includes('styles'))b.styles=S.styles.map(toStyleRow);if(w.includes('set'))b.set=toSet(S.set);
   const r=await gs('save',b);if(!r.ok)throw new Error(r.error);lastHash=null;setStat('Saved to Google Sheet '+new Date().toLocaleTimeString())}
- catch(e){w.forEach(x=>PEND.add(x));setStat('SAVE FAILED');alert('Google Sheet-e save hoyni: '+e.message)}finally{saving=false}}
+ catch(e){if(w.includes('styles')&&!w.includes('orders')&&!w.includes('pur')&&!w.includes('set')){setStat('Styles saved locally (Sheet tab optional)');return}
+  w.forEach(x=>PEND.add(x));setStat('SAVE FAILED');alert('Google Sheet-e save hoyni: '+e.message)}finally{saving=false}}
 async function loadSharedData(){const r=await gs('load');if(!r.ok)throw new Error(r.error);applyLoad(r);remoteReady=true;setStat('Google Sheet connected');show(tab)}
 async function reloadSheet(){try{await loadSharedData()}catch(e){alert(e.message)}}
-async function pollSheet(){if(!currentUser||!remoteReady||saving||PEND.size||document.hidden||tab==='form'||tab==='set'||tab==='data'||tab==='yp')return;
+async function pollSheet(){if(!currentUser||!remoteReady||saving||PEND.size||document.hidden||tab==='form'||tab==='set'||tab==='data'||tab==='yp'||tab==='styles')return;
  try{const r=await gs('load');if(!r.ok)return;const h=hashOf(r);if(lastHash===null){lastHash=h;return}if(h!==lastHash){applyLoad(r);show(tab)}}catch(e){}}
 window.addEventListener('beforeunload',e=>{if(PEND.size||saving){e.preventDefault();e.returnValue=''}});
 async function startApp(session){currentUser=session.user;isAdmin=currentUser.id===ADMIN_UID;document.body.classList.toggle('viewer',!isAdmin);authBar();try{await loadSharedData()}catch(e){$('#main').innerHTML=`<div class="login"><h2>Unable to load dashboard</h2><p class="neg">${esc(e.message)}</p><button class="b" onclick="signOut()">Sign out</button></div>`}}
@@ -166,6 +170,48 @@ const yrs=()=>['All',...[...new Set(orders().map(o=>o.yr).filter(Boolean))].sort
 const tag=s=>`<span class="tag ${s.replace(' ','')}">${s}</span>`;
 function tbl(h,rows,nc=[]){return `<div class="w"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n':''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
 
+/* ---------- Style Library lookup (Style -> Consumption + Yarn %) ---------- */
+function findStyleSpec(styleNo,excludeId=''){const s=String(styleNo||'').trim().toLowerCase();if(!s)return null;
+ const lib=[...(S.styles||[])].reverse().find(x=>String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
+ if(lib)return Object.assign({},lib,{_src:'Style Library'});
+ const ord=[...S.orders].reverse().find(x=>x.id!==excludeId&&String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
+ return ord?Object.assign({},ord,{_src:'PO '+ord.po}):null}
+function syncStyleToLibrary(o){if(!o||!o.style||!o.cons||!YN.some(n=>o['y'+n]))return false;
+ const t=YN.reduce((s,n)=>s+(+o['p'+n]||0),0);if(Math.abs(t-1)>1e-4)return false;
+ const key=String(o.style).trim().toLowerCase(),ex=(S.styles||[]).find(x=>String(x.style||'').trim().toLowerCase()===key);
+ const rec={id:ex?ex.id:'st_'+Date.now().toString(36),style:String(o.style).trim(),desc:o.desc||(ex?ex.desc:''),cons:+o.cons};
+ YN.forEach(n=>{rec['y'+n]=o['y'+n]||'';rec['p'+n]=o['y'+n]?(+o['p'+n]||0):''});
+ if(ex)S.styles=S.styles.map(x=>x.id===ex.id?rec:x);else S.styles.push(rec);return true}
+/* Match cost-sheet short count (e.g. "20/s", "75D/36F", "70/D") to Settings yarn list (e.g. "20/s Cotton", "75D") */
+function matchSettingYarn(raw,fabHint=''){
+ const t=String(raw||'').trim();if(!t)return '';
+ const list=S.set.yarns||[],tl=t.toLowerCase(),hint=String(fabHint||'').toLowerCase();
+ /* 1. Exact case-insensitive match */
+ const ex=list.find(x=>x.toLowerCase()===tl);if(ex)return ex;
+ /* 2. Denier match: e.g. "75D/36F" -> "75D", "70/D" -> "70D" */
+ const dm=tl.match(/^(\d+)\s*\/?\s*d\b/);
+ if(dm){
+  const dBase=dm[1]+'d';
+  const dHit=list.find(x=>x.toLowerCase()===dBase)||list.find(x=>x.toLowerCase().startsWith(dBase));
+  if(dHit)return dHit;
+  const normD=t.replace(/^(\d+)\s*\/\s*D$/i,'$1D');
+  return canonList(list,normD);
+ }
+ /* 3. Count prefix match: e.g. "20/s" -> "20/s Cotton" or "16/s" -> "16/s CVC" */
+ const cm=tl.match(/^(\d+)\s*\/?\s*s\b/);
+ if(cm){
+  const prefix=cm[1]+'/s';
+  const cands=list.filter(x=>x.toLowerCase().startsWith(prefix));
+  if(cands.length){
+   if(hint.includes('cvc')){const cvc=cands.find(x=>x.toLowerCase().includes('cvc'));if(cvc)return cvc}
+   if(hint.includes('slub')){const sl=cands.find(x=>x.toLowerCase().includes('slub'));if(sl)return sl}
+   const cot=cands.find(x=>x.toLowerCase().includes('cotton')&&!x.toLowerCase().includes('slub'));
+   return cot||cands[0];
+  }
+ }
+ return canonList(list,t);
+}
+
 /* ---------- Yarn stock (purchase + loan - used) ---------- */
 function usedList(){const A=asof(),out=[];orders().forEach(o=>{if(!o.req)return;const d=YP.basis==='act'?o.act:o.ship;if(!d||(YP.basis==='asof'&&d>A))return;YN.forEach(n=>{if(o['y'+n]&&o.yk[n-1])out.push({d,y:o['y'+n],kg:o.yk[n-1]})})});return out}
 function stockCalc(){const A=asof(),m={},g=y=>m[y]||(m[y]={y,buy:0,lin:0,lout:0,rin:0,rout:0,used:0,intr:0});
@@ -175,8 +221,8 @@ function stockCalc(){const A=asof(),m={},g=y=>m[y]||(m[y]={y,buy:0,lin:0,lout:0,
 function loanPos(){const m={};S.pur.forEach(p=>{if(p.k==='buy')return;const key=(p.sup||'')+'¦'+p.y,r=m[key]||(m[key]={sup:p.sup||'',y:p.y,lin:0,rin:0,lout:0,rout:0});r[p.k]+=+p.qty||0});
  return Object.values(m).map(r=>Object.assign(r,{owe:r.lin-r.rin,recv:r.lout-r.rout})).sort((a,b)=>a.sup.localeCompare(b.sup))}
 
-const TABS=[['dash','Dashboard'],['data','Data Entry'],['form','Entry Form'],['po','PO Lookup'],['yb','Yarn Booking'],['yp','Yarn Purchase & Loan'],['set','Settings']];
-function show(t){if(!isAdmin&&(t==='form'||t==='set'))t='dash';tab=t;$('#nav').innerHTML=TABS.filter(([i])=>isAdmin||!['form','set'].includes(i)).map(([i,l])=>`<button data-tab="${i}" class="${i===t?'on':''}${i==='yp'?' new':''}" onclick="show('${i}')">${l}</button>`).join('');IMSG='';$('#main').style.maxWidth='';V[t]();if(t==='data')$('#main').style.maxWidth='none';banner()}
+const TABS=[['dash','Dashboard'],['data','Data Entry'],['form','Entry Form'],['styles','Style Library'],['po','PO Lookup'],['yb','Yarn Booking'],['yp','Yarn Purchase & Loan'],['set','Settings']];
+function show(t){if(!isAdmin&&(t==='form'||t==='set'||t==='styles'))t='dash';tab=t;$('#nav').innerHTML=TABS.filter(([i])=>isAdmin||!['form','set','styles'].includes(i)).map(([i,l])=>`<button data-tab="${i}" class="${i===t?'on':''}${i==='yp'||i==='styles'?' new':''}" onclick="show('${i}')">${l}</button>`).join('');IMSG='';$('#main').style.maxWidth='';V[t]();if(t==='data')$('#main').style.maxWidth='none';banner()}
 
 /* ---------- Dashboard ---------- */
 function setF(k,v){F[k]=v;V.dash()}
@@ -209,8 +255,105 @@ const rows=dp.map(d=>{const x=D.filter(o=>o.dept===d),s=x.filter(o=>o.act);retur
 const s2=D.filter(o=>o.act);rows.push(`<tr class="tot"><td>Total (all depts)</td><td class="n">${nf(D.length)}</td><td class="n">${nf(sum(D,'tp'))}</td><td class="n">${nf(sum(D,'usd'))}</td><td class="n">${s2.length?Math.round(s2.filter(o=>o.st==='On Time').length/s2.length*100)+'%':'-'}</td></tr>`);
 $('#dt').innerHTML=tbl(['Dept','Orders','Total pcs','Value (USD eq.)','On-time %'],rows,[1,2,3,4])};
 
+/* ---------- Style Library (new style consumption & yarn % -> integrates with orders) ---------- */
+V.styles=()=>{const ed=ST.editId?(S.styles||[]).find(x=>x.id===ST.editId):null;
+const ys=['',...new Set([...S.set.yarns,...(ed?YN.map(n=>ed['y'+n]).filter(Boolean):[])])];
+const q=ST.q.trim().toLowerCase();
+const list=(S.styles||[]).filter(x=>!q||[x.style,x.desc,...YN.map(n=>x['y'+n]||'')].join(' ').toLowerCase().includes(q));
+const rows=list.map(x=>{const t=YN.reduce((s,n)=>s+(+x['p'+n]||0),0);
+ const yb=YN.filter(n=>x['y'+n]).map(n=>`${esc(x['y'+n])} (${+(+x['p'+n]*100).toFixed(2)}%)`).join(', ')||'-';
+ const usedOrd=S.orders.filter(o=>String(o.style||'').trim().toLowerCase()===String(x.style||'').trim().toLowerCase()).length;
+ return `<tr><td><b>${esc(x.style)}</b></td><td>${esc(x.desc||'-')}</td><td class="n">${nf(+x.cons||0,3)}</td><td>${yb}</td><td class="n">${Math.abs(t-1)<1e-3?'<span class="pos">100%</span>':'<span class="neg">'+(+(t*100).toFixed(2))+'%</span>'}</td><td class="n">${nf(usedOrd)}</td><td><button class="g" onclick="useStyleInOrder('${x.id}')">+ New Order</button> <button class="g" onclick="editStyleSpec('${x.id}')">Edit</button> <button class="g" id="stx${x.id}" onclick="delStyleSpec('${x.id}')">Delete</button></td></tr>`});
+$('#main').innerHTML=`${msgBox()}<div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">${ed?'Edit style consumption & yarn %':'Add new style consumption & yarn %'}</h3><div><button class="g" onclick="$('#xcs').click()">&#8679; Upload Cost Sheet (.xlsx)</button><input id="xcs" type="file" accept=".xlsx,.xls" hidden onchange="impCostSheetCons(this)"></div></div>
+<div class="form">
+<label>Style no.<input id="st_style" type="text" value="${ed?esc(ed.style):''}" placeholder="e.g. 22039020"></label>
+<label>Description<input id="st_desc" type="text" value="${ed?esc(ed.desc):''}" placeholder="e.g. ONSTYSON OVZ LS CREW SWEAT LB"></label>
+<label>Consumption (kg/dz) [Col H]<input id="st_cons" type="number" step="any" value="${ed&&ed.cons!==''?esc(ed.cons):''}" oninput="calcStyleP()"></label>
+</div>
+<h3 style="margin-top:12px">Yarn counts &amp; % share (up to ${YN.length} counts, total 100%)</h3>
+<div class="form">${YN.map(n=>`<label>Yarn count ${n}${sel('st_y'+n,ys,ed?ed['y'+n]||'':'','calcStyleP()')}</label><label>Share %<input id="st_p${n}" type="number" step="any" value="${ed&&ed['p'+n]?+(+ed['p'+n]*100).toFixed(2):''}" oninput="calcStyleP()"></label>`).join('')}</div>
+<p class="msg" id="st_fmsg"></p>
+<button class="b" onclick="saveStyleSpec()">${ed?'Update style':'Save to Style Library'}</button> ${ed?'<button class="g" onclick="ST.editId=null;V.styles()">Cancel edit</button>':''} <button class="g" onclick="syncMissingOrdersFromStyles()">Apply to existing orders (missing yarn/cons)</button>
+</div>
+<div class="bar"><label>Search style / yarn<input id="st_q" value="${esc(ST.q)}" oninput="ST.q=this.value;V.styles();$('#st_q').focus();$('#st_q').setSelectionRange(99,99)"></label><span class="note">Saved styles: <b>${nf((S.styles||[]).length)}</b> &mdash; Cost sheet upload korle Style, Col H consumption, ar Settings-er yarn count match kore % auto-fill hobe.</span></div>
+<div class="c"><h3>Saved styles</h3>${list.length?tbl(['Style no.','Description','Cons. kg/dz','Yarn & %','Total %','Matched POs','Actions'],rows,[2,4,5]):'<p class="note">Ekhono kono style save kora hoyni. Cost sheet upload korun ba uporer form theke notun style add korun.</p>'}</div>`;calcStyleP()};
+function calcStyleP(){const t=YN.reduce((s,n)=>s+(+$('#st_p'+n).value||0),0),c=+$('#st_cons').value||0,m=$('#st_fmsg');if(!m)return;
+ let h=`Total % : <b>${+t.toFixed(2)}</b> ${Math.abs(t-100)<.05?'<span class="pos">OK</span>':'<span class="neg">must be 100%</span>'}`;
+ if(c)h+=` &nbsp;|&nbsp; Cons (Col H): <b>${nf(c,3)} kg/dz</b>`;m.innerHTML=h}
+async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';if(!f)return;
+ try{if(!window.XLSX)throw new Error('Excel library load hoyni (internet check korun)');
+  const buf=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>rej(fr.error);fr.readAsArrayBuffer(f)});
+  const wb=XLSX.read(new Uint8Array(buf),{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
+  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
+  let styleNo='',desc='',fabCons={},fabDesc={},parts=[];
+  /* 1. Extract Style, Desc, and Col H consumption for Fab A, Fab B, Fab C, etc. */
+  for(let r=0;r<aoa.length;r++){const row=aoa[r]||[];
+   for(let c=0;c<row.length;c++){const cell=String(row[c]||'').trim();
+    if(!styleNo){const m=cell.match(/style\s*ref\s*[:\-]?\s*(.+)/i);if(m&&m[1].trim())styleNo=m[1].trim();else if(/^style\s*ref\s*[:\-]?$/i.test(cell)&&row[c+1])styleNo=String(row[c+1]).trim()}
+    if(!desc){const m=cell.match(/garment\s*des\s*[:\-]?\s*(.+)/i);if(m&&m[1].trim())desc=m[1].trim();else if(/^garment\s*des\s*[:\-]?$/i.test(cell)&&row[c+1])desc=String(row[c+1]).trim()}}
+   const aVal=String(row[0]||'').trim(),hVal=num(row[7]);
+   const fm=aVal.match(/^fab(?:ric)?\s*([a-z])\b/i);
+   if(fm&&typeof hVal==='number'&&!isNaN(hVal)&&hVal>0){
+    const fk=fm[1].toUpperCase();fabCons[fk]=(fabCons[fk]||0)+hVal;fabDesc[fk]=aVal;parts.push(`Fab ${fk}: ${+hVal.toFixed(4)}`)}}
+  const consH=Object.values(fabCons).reduce((s,v)=>s+v,0);
+  if(!styleNo)styleNo=f.name.replace(/[-_].*$/,'').trim();
+  if(!(consH>0))throw new Error('Col H-e kono fabric consumption (Fab A/B/C) pawa jayni');
+  /* 2. Extract Yarn Count (Col C) & % (Col E), map to Settings yarn list, and weight by each fabric's Col H consumption */
+  let curFab=null,yarnKg={},y0=S.set.yarns.length;
+  for(let r=0;r<aoa.length;r++){const row=aoa[r]||[];
+   const aVal=String(row[0]||'').trim();
+   if(/^total\s*fab\s*cost/i.test(aVal))break;
+   const fm=aVal.match(/^fab(?:ric)?\s*([a-z])\b/i);
+   if(fm&&!/^total\s*cost/i.test(aVal)){curFab=fm[1].toUpperCase();continue}
+   if(/^total\s*cost\s*fab/i.test(aVal)){curFab=null;continue}
+   if(curFab&&fabCons[curFab]&&/yarn\s*price|spandex|lycra|elastane/i.test(aVal)){
+    const yc=String(row[2]||'').trim(),pct=num(row[4]);
+    if(yc&&typeof pct==='number'&&!isNaN(pct)&&pct>0){
+     const share=pct>1.5?pct/100:pct;
+     const canonY=matchSettingYarn(yc,fabDesc[curFab]||'');
+     yarnKg[canonY]=(yarnKg[canonY]||0)+fabCons[curFab]*share}}}
+  if(S.set.yarns.length!==y0)save('set');
+  /* 3. Convert weighted yarn kg into overall % sorted largest first */
+  const totYKg=Object.values(yarnKg).reduce((s,v)=>s+v,0);
+  const yList=Object.entries(yarnKg).map(([y,kg])=>({y,pct:totYKg>0?(kg/totYKg)*100:0})).sort((a,b)=>b.pct-a.pct);
+  if($('#st_style'))$('#st_style').value=styleNo;
+  if($('#st_desc')&&desc)$('#st_desc').value=desc;
+  if($('#st_cons'))$('#st_cons').value=+consH.toFixed(4);
+  YN.forEach(n=>{
+   const item=yList[n-1];
+   setSel($('#st_y'+n),item?item.y:'');
+   $('#st_p'+n).value=item?+item.pct.toFixed(2):''});
+  calcStyleP();
+  const extra=yList.length>YN.length?` <span class="neg">(Note: ${yList.length} ta yarn ache, prothom ${YN.length} ta bosano hoyeche)</span>`:'';
+  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Cost sheet (${esc(wb.SheetNames[0])}) theke Col H consumption = <b>${nf(consH,4)} kg/dz</b> (${esc(parts.join(' + '))}) ar Settings yarn list onujayi <b>${yList.length} ta yarn count &amp; %</b> bosano hoyeche. Check kore "Save to Style Library" chapun.</span>${extra}`}
+ catch(e){IMSG='<span class="neg">Cost sheet read failed: '+esc(e.message)+'</span>';V.styles()}}
+function saveStyleSpec(){const style=$('#st_style').value.trim(),desc=$('#st_desc').value.trim(),cons=+$('#st_cons').value||0,m=$('#st_fmsg');
+ const rec={id:ST.editId||('st_'+Date.now().toString(36)),style,desc,cons:cons||''};
+ YN.forEach(n=>{const y=$('#st_y'+n).value.trim(),p=+$('#st_p'+n).value||0;rec['y'+n]=y;rec['p'+n]=y?(p/100):''});
+ const t=YN.reduce((s,n)=>s+(+rec['p'+n]||0),0);
+ if(!style){m.innerHTML='<span class="neg">Style no. is required</span>';return}
+ if(!(cons>0)){m.innerHTML='<span class="neg">Consumption (kg/dz) must be greater than 0</span>';return}
+ if(!YN.some(n=>rec['y'+n])){m.innerHTML='<span class="neg">At least one yarn count is required</span>';return}
+ if(Math.abs(t-1)>1e-3){m.innerHTML='<span class="neg">Yarn shares must total 100%</span>';return}
+ const dup=(S.styles||[]).find(x=>x.id!==rec.id&&String(x.style||'').trim().toLowerCase()===style.toLowerCase());
+ if(dup){m.innerHTML='<span class="neg">This Style no. already exists in Style Library</span>';return}
+ if(ST.editId)S.styles=S.styles.map(x=>x.id===ST.editId?rec:x);else S.styles.push(rec);
+ ST.editId=null;save('styles');V.styles();$('#st_fmsg').innerHTML='<span class="pos">&#10003; Style saved and ready for order integration.</span>'}
+function editStyleSpec(id){ST.editId=id;V.styles();window.scrollTo(0,0)}
+function delStyleSpec(id){const b=$('#stx'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.styles=S.styles.filter(x=>x.id!==id);save('styles');V.styles()}
+function useStyleInOrder(id){const st=(S.styles||[]).find(x=>x.id===id);if(!st)return;EF.id=null;EF.prefill=Object.assign({},st);show('form')}
+function syncMissingOrdersFromStyles(){let hit=0;
+ S.orders.forEach(o=>{const ref=findStyleSpec(o.style,o.id);if(!ref||ref._src!=='Style Library')return;let chg=false;
+  if(!o.cons&&ref.cons){o.cons=ref.cons;chg=true}
+  if(!YN.some(n=>o['y'+n])){YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});chg=true}
+  if(!o.desc&&ref.desc){o.desc=ref.desc;chg=true}
+  if(chg)hit++});
+ if(hit){save('orders');IMSG=`<span class="pos">&#10003; ${hit} ta order-e Style Library theke consumption / yarn boshano hoyeche.</span>`}
+ else IMSG='<span class="note">Update korar moto kono order pawa jayni (sob order-e agei data ache ba style mile ni).</span>';
+ V.styles()}
+
 /* ---------- Data Entry (incomplete orders highlighted + inline edit) ---------- */
-const refFor=o=>o.style?[...S.orders].reverse().find(x=>x.id!==o.id&&String(x.style)===String(o.style)&&x.cons&&YN.some(n=>x['y'+n])):null;
+const refFor=o=>o.style?findStyleSpec(o.style,o.id):null;
 const rer=()=>{const y=window.scrollY;V.data();window.scrollTo(0,y)};
 const opts=(list,val)=>[...new Set(['',...list,val||''])].map(o=>`<option value="${esc(o)}"${o===(val||'')?' selected':''}>${esc(o)}</option>`).join('');
 V.data=()=>{const all=orders(),cnt={};all.forEach(o=>cnt[o.po]=(cnt[o.po]||0)+1);const dups=Object.values(cnt).filter(c=>c>1).length,ninc=all.filter(o=>o.miss.length).length;
@@ -221,9 +364,9 @@ const rows=L.slice(DE.pg*P,DE.pg*P+P).map(o=>{const mm=o.miss,has=k=>mm.includes
  const ref=(has('Consumption')||has('Yarn'))?refFor(o):null;
  const yc=A?`<select class="${has('Yarn')?'bad':''}" onchange="setY('${o.id}',1,this.value)">${opts(S.set.yarns,o.y1)}</select> <input type="number" step="any" class="${has('Yarn %')?'bad':''}" style="width:58px" value="${o.p1?+(o.p1*100).toFixed(2):''}" onchange="setP('${o.id}',1,this.value)">%`:(o.y1?esc(o.y1)+' '+(+(o.p1*100).toFixed(1))+'%':'-');
  const more=YN.slice(1).filter(n=>o['y'+n]).map(n=>`<br><span class="note">${esc(o['y'+n])} ${+(o['p'+n]*100).toFixed(1)}%</span>`).join('');
- return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td class="f f1">${esc(o.style)}</td><td class="f f2" title="${esc(o.desc)}">${esc(o.desc)}</td><td class="f f3">${esc(o.dept)}</td><td class="f f4">${esc(o.po)}</td><td>${inp('opd','date',112,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',112)}</td><td>${inp('act','date',112)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="PO ${esc(ref.po)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
-$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;V.data();$('#dq').focus();$('#dq').setSelectionRange(99,99)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;V.data()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option value="inc"${DE.f==='inc'?' selected':''}>Incomplete only (${ninc})</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label><label>Ship year${sel('dy',yrs(),DE.yr,"DE.yr=this.value;DE.pg=0;V.data()")}</label><label>Ship month${sel('dm',['All',...MON],DE.mo,"DE.mo=this.value;DE.pg=0;V.data()")}</label><button class="g" onclick="expOrders()">&#8681; Download Excel</button><label>Zoom<select onchange="DE.z=+this.value;V.data()">${[60,70,80,90,100].map(z=>`<option value="${z}"${DE.z===z?' selected':''}>${z}%</option>`).join('')}</select></label>${A?`<button class="b" onclick="EF.id=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note">Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange rows) &nbsp;|&nbsp; Duplicate POs ${dups} (red rows)</span></div>
-${A?'<p class="note">Orange row = info nai. Red border-wala ghor-e sorasori likhun, change hoye-i save hobe. Same style-er age-r order thakle "Auto-fill" button-e consumption o yarn ashe.</p>':''}
+ return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td class="f f1">${esc(o.style)}</td><td class="f f2" title="${esc(o.desc)}">${esc(o.desc)}</td><td class="f f3">${esc(o.dept)}</td><td class="f f4">${esc(o.po)}</td><td>${inp('opd','date',112,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',112)}</td><td>${inp('act','date',112)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="${esc(ref._src)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
+$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;V.data();$('#dq').focus();$('#dq').setSelectionRange(99,99)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;V.data()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option value="inc"${DE.f==='inc'?' selected':''}>Incomplete only (${ninc})</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label><label>Ship year${sel('dy',yrs(),DE.yr,"DE.yr=this.value;DE.pg=0;V.data()")}</label><label>Ship month${sel('dm',['All',...MON],DE.mo,"DE.mo=this.value;DE.pg=0;V.data()")}</label><button class="g" onclick="expOrders()">&#8681; Download Excel</button><label>Zoom<select onchange="DE.z=+this.value;V.data()">${[60,70,80,90,100].map(z=>`<option value="${z}"${DE.z===z?' selected':''}>${z}%</option>`).join('')}</select></label>${A?`<button class="b" onclick="EF.id=null;EF.prefill=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note">Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange rows) &nbsp;|&nbsp; Duplicate POs ${dups} (red rows)</span></div>
+${A?'<p class="note">Orange row = info nai. Red border-wala ghor-e sorasori likhun, change hoye-i save hobe. Style Library ba age-r order-e style thakle "Auto-fill" button-e consumption o yarn ashe.</p>':''}
 ${tblD(['Style','Description','Dept','PO','Order placed','Pack qty','Pcs/pack','Total pcs','Ship date','Actual ship','Cur','FOB','Value','Status','Cons. kg/dz','Yarn count & %','Yarn kg','Missing info',''],rows,[7,12,16])}
 <p class="note">Showing ${nf(L.length?DE.pg*P+1:0)}&ndash;${nf(Math.min(L.length,DE.pg*P+P))} of ${nf(L.length)} &nbsp; <button class="g" onclick="DE.pg=Math.max(0,DE.pg-1);V.data()">Prev</button> <button class="g" onclick="DE.pg=Math.min(${pgs-1},DE.pg+1);V.data()">Next</button></p>`};
 function tblD(h,rows,nc=[]){return `<div class="dw" style="zoom:${DE.z}%"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n ':''}${i<4?'f f'+(i+1):''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
@@ -237,7 +380,7 @@ function setY(id,n,v){const o=S.orders.find(x=>x.id===id);if(!o)return;o['y'+n]=
 function setP(id,n,v){const o=S.orders.find(x=>x.id===id);if(!o)return;o['p'+n]=v===''?'':(+v||0)/100;save('orders');rer()}
 function autoO(id){const o=S.orders.find(x=>x.id===id);if(!o)return;const ref=refFor(o);if(!ref)return;
  if(!o.cons)o.cons=ref.cons;if(!YN.some(n=>o['y'+n]))YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});if(!o.desc)o.desc=ref.desc;save('orders');rer()}
-function editO(id){EF.id=id;show('form')}
+function editO(id){EF.id=id;EF.prefill=null;show('form')}
 function delO(id){const b=$('#x'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.orders=S.orders.filter(o=>o.id!==id);save('orders');V.data()}
 function expOrders(){if(!window.XLSX){alert('Excel library load hoyni (internet check korun)');return}
 const L=window.DEL||orders();
@@ -245,14 +388,16 @@ const h=['Style No','Description','Dept','PO','Pack Qty','Pcs per Pack','Order P
 const r=L.map(o=>[o.style,o.desc,o.dept,o.po,o.pack,o.pcs,o.opd,o.ship,o.act,o.cur,o.fob,o.cons,...YN.flatMap(n=>[o['y'+n]||'',o['y'+n]&&o['p'+n]!==''?+(o['p'+n]*100).toFixed(2):''])]);
 dl([h,...r],'orders_'+today()+'.xlsx','Orders')}
 /* ---------- Entry Form ---------- */
-V.form=()=>{const o=EF.id?orders().find(x=>x.id===EF.id):null,v=k=>o&&o[k]!=null?esc(o[k]):'',ys=['',...new Set([...S.set.yarns,...(o?YN.map(n=>o['y'+n]).filter(Boolean):[])])];
+V.form=()=>{const o=EF.id?orders().find(x=>x.id===EF.id):null,pf=!o&&EF.prefill?EF.prefill:null,src=o||pf;
+const v=k=>src&&src[k]!=null?esc(src[k]):'',ys=['',...new Set([...S.set.yarns,...(src?YN.map(n=>src['y'+n]).filter(Boolean):[])])];
+const knownStyles=[...new Set([...(S.styles||[]).map(x=>x.style),...S.orders.map(x=>x.style)].filter(Boolean))];
 const inp=(k,l,t='text',x='')=>`<label>${l}<input id="f_${k}" type="${t}" value="${v(k)}" ${x}></label>`;
 $('#main').innerHTML=`<div class="c"><h3>${o?'Edit order':'New order entry form'}</h3><div class="form">${inp('style','Style no.','text','list="dl_style" onchange="autoStyle()"')}${inp('desc','Description')}<label>Dept${sel('f_dept',S.set.depts,o?o.dept:S.set.depts[0],'')}</label>${inp('po','PO')}${inp('pack','Pack qty','number','oninput="calcP()"')}${inp('pcs','Pcs / pack','number','oninput="calcP()"')}${inp('opd','Order placement date','date')}${inp('ship','Ship date','date')}${inp('act','Actual ship date','date')}<label>Currency${sel('f_cur',['USD','EUR'],o?o.cur:'USD','')}</label>${inp('fob','FOB (per pack)','number','step="any"')}${inp('cons','Consumption (kg/dz)','number','step="any" oninput="calcP()"')}</div>
-<datalist id="dl_style">${[...new Set(S.orders.map(x=>x.style).filter(Boolean))].map(s=>`<option value="${esc(s)}">`).join('')}</datalist><p class="note" id="stmsg" style="margin:6px 0 0"></p>
-<h3 style="margin-top:14px">Yarn composition (up to 6 counts, total 100%)</h3><div class="form">${YN.map(n=>`<label>Yarn count ${n}${sel('f_y'+n,ys,o?o['y'+n]||'':'','calcP()')}</label><label>Share %<input id="f_p${n}" type="number" step="any" value="${o&&o['p'+n]?+(o['p'+n]*100).toFixed(2):''}" oninput="calcP()"></label>`).join('')}</div>
-<p class="msg" id="fmsg"></p><button class="b" onclick="subO()">${o?'Save changes':'Submit'}</button> <button class="g" onclick="EF.id=null;V.form()">Clear</button> <button class="g" onclick="show('data')">Back to Data Entry</button></div>`;calcP()};
+<datalist id="dl_style">${knownStyles.map(s=>`<option value="${esc(s)}">`).join('')}</datalist><p class="note" id="stmsg" style="margin:6px 0 0">${pf?`<span class="pos">&#10003; Loaded from Style Library (${esc(pf.style)})</span>`:''}</p>
+<h3 style="margin-top:14px">Yarn composition (up to ${YN.length} counts, total 100%)</h3><div class="form">${YN.map(n=>`<label>Yarn count ${n}${sel('f_y'+n,ys,src?src['y'+n]||'':'','calcP()')}</label><label>Share %<input id="f_p${n}" type="number" step="any" value="${src&&src['p'+n]?+(+src['p'+n]*100).toFixed(2):''}" oninput="calcP()"></label>`).join('')}</div>
+<p class="msg" id="fmsg"></p><button class="b" onclick="subO()">${o?'Save changes':'Submit'}</button> <button class="g" onclick="EF.id=null;EF.prefill=null;V.form()">Clear</button> <button class="g" onclick="show('data')">Back to Data Entry</button></div>`;calcP()};
 function calcP(){const t=YN.reduce((s,n)=>s+(+$('#f_p'+n).value||0),0),c=+$('#f_cons').value||0,tp=(+$('#f_pack').value||0)*(+$('#f_pcs').value||0),req=c&&tp?(c/12*tp)/(+S.set.yld||.88):0;
-let h=(t||c)?`Total % : <b>${+t.toFixed(2)}</b> ${Math.abs(t-100)<.01?'<span class="pos">OK</span>':'<span class="neg">must be 100%</span>'}`:'';
+let h=(t||c)?`Total % : <b>${+t.toFixed(2)}</b> ${Math.abs(t-100)<.05?'<span class="pos">OK</span>':'<span class="neg">must be 100%</span>'}`:'';
 if(req){h+=`<br>Total yarn required: <b>${nf(req,1)} kg</b>`+YN.filter(n=>$('#f_y'+n).value&&+$('#f_p'+n).value).map(n=>` &nbsp;|&nbsp; ${esc($('#f_y'+n).value)}: ${nf(req*(+$('#f_p'+n).value)/100,1)} kg`).join('')}
 $('#fmsg').innerHTML=h}
 function subO(){const g=k=>$('#f_'+k).value.trim(),o={};['style','desc','dept','po','cur','opd','ship','act'].forEach(k=>o[k]=g(k));['pack','pcs','fob','cons'].forEach(k=>o[k]=g(k)===''?'':+g(k));
@@ -260,9 +405,10 @@ YN.forEach(n=>{o['y'+n]=g('y'+n);o['p'+n]=o['y'+n]?(+g('p'+n)||0)/100:''});
 const m=$('#fmsg');if(!o.po){m.innerHTML='<span class="neg">PO is required</span>';return}
 if(orders().some(x=>x.po===o.po&&x.id!==EF.id)){m.innerHTML='<span class="neg">This PO already exists</span>';return}
 if(!o.ship){m.innerHTML='<span class="neg">Ship date is required</span>';return}
-const t=YN.reduce((s,n)=>s+(o['p'+n]||0),0);if(o.cons&&Math.abs(t-1)>1e-4){m.innerHTML='<span class="neg">Yarn shares must total 100%</span>';return}
+const t=YN.reduce((s,n)=>s+(o['p'+n]||0),0);if(o.cons&&Math.abs(t-1)>1e-3){m.innerHTML='<span class="neg">Yarn shares must total 100%</span>';return}
+const stSaved=syncStyleToLibrary(o);
 if(EF.id){o.id=EF.id;S.orders=S.orders.map(x=>x.id===EF.id?o:x)}else{o.id='n'+Date.now();S.orders.push(o)}
-save('orders');EF.id=null;show('data')}
+save(...(stSaved?['orders','styles']:['orders']));EF.id=null;EF.prefill=null;show('data')}
 
 /* ---------- PO Lookup ---------- */
 let POQ='';
@@ -334,11 +480,11 @@ function readXlsx(file){return new Promise((res,rej)=>{if(!window.XLSX)return re
  fr.onerror=()=>rej(fr.error);fr.readAsArrayBuffer(file)})}
 function canonList(list,v){const t=String(v==null?'':v).trim();if(!t)return '';const f=list.find(x=>x.toLowerCase()===t.toLowerCase());if(f)return f;list.push(t);return t}
 const msgBox=()=>IMSG?`<div class="c" style="margin-bottom:12px">${IMSG}<p style="margin:8px 0 0"><button class="g" onclick="IMSG='';show(tab)">Close</button></p></div>`:'';
-function banner(){if(!isAdmin||!remoteReady||S.orders.length||S.pur.length||tab==='set')return;
+function banner(){if(!isAdmin||!remoteReady||S.orders.length||S.pur.length||tab==='set'||tab==='styles')return;
  $('#main').insertAdjacentHTML('afterbegin',`<div class="c" style="margin-bottom:12px"><b>Google Sheet-e ekhono kono data nai.</b> Data Entry theke Excel upload korun.</div>`)}
 function dl(rows,name,sheet){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),sheet);XLSX.writeFile(wb,name)}
 function tplOrders(){const h=['Style No','Description','Dept','PO','Pack Qty','Pcs per Pack','Order Placement Date','Ship Date','Actual Ship Date','Currency','FOB per Pack','Consumption kg/dz',...YN.flatMap(n=>['Yarn '+n,'Yarn '+n+' %'])];
- dl([h,['22013782','SAMPLE TEE','MAIN','PO12345',2000,3,'2026-01-05','2026-02-21','','USD',6.9,2.7,'28/s Cotton',100,...Array(10).fill('')]],'orders_template.xlsx','Orders')}
+ dl([h,['22013782','SAMPLE TEE','MAIN','PO12345',2000,3,'2026-01-05','2026-02-21','','USD',6.9,2.7,'28/s Cotton',100,...Array((YN.length-1)*2).fill('')]],'orders_template.xlsx','Orders')}
 function tplPur(){dl([['Date','In-house Date','Type','Yarn Count','Supplier / Party','Invoice / Ref','Qty (kg)'],['2026-01-10','2026-01-15','Purchase','28/s Cotton','ABC Spinning','INV-001',1500],['2026-01-12','2026-01-12','Loan nilam','28/s Cotton','XYZ Mills','',500]],'yarn_purchase_template.xlsx','YarnPurchase')}
 async function impOrders(inp){const f=inp.files[0];inp.value='';if(!f)return;
  try{const sheets=await readXlsx(f);let rows=null,m=null;
@@ -363,12 +509,12 @@ async function impOrders(inp){const f=inp.files[0];inp.value='';if(!f)return;
    else{T=Object.assign({},o,{id:'n'+Date.now().toString(36)+i});if(!T.cur)T.cur='USD';if(!T.dept)T.dept=S.set.depts[0]}
    let filled=false;
    if(T.style&&(!YN.some(n=>T['y'+n])||T.cons===''||T.cons==null)){
-    const ref=[...S.orders].reverse().find(x=>x.id!==T.id&&String(x.style)===String(T.style)&&x.cons&&YN.some(n=>x['y'+n]));
+    const ref=findStyleSpec(T.style,T.id);
     if(ref){if(!YN.some(n=>T['y'+n])){YN.forEach(n=>{T['y'+n]=ref['y'+n]||'';T['p'+n]=ref['p'+n]||''});filled=true}
      if(T.cons===''||T.cons==null){T.cons=ref.cons;filled=true}
      if(!T.desc)T.desc=ref.desc}}
    const t=YN.reduce((s,n)=>s+(+T['p'+n]||0),0);
-   if(T.cons&&Math.abs(t-1)>1e-4){bad('Yarn % total 100 noy ('+(+(t*100).toFixed(2))+')');return}
+   if(T.cons&&Math.abs(t-1)>1e-3){bad('Yarn % total 100 noy ('+(+(t*100).toFixed(2))+')');return}
    if(!T.ship){bad('Ship date nai');return}
    if(filled)rep.fill++;
    if(ex){S.orders=S.orders.map(x=>x.id===ex.id?T:x);rep.upd++}else{S.orders.push(T);rep.add++}});
@@ -397,15 +543,15 @@ async function impPur(inp){const f=inp.files[0];inp.value='';if(!f)return;
   V.yp()}catch(e){IMSG='<span class="neg">Import failed: '+esc(e.message)+'</span>';V.yp()}}
 
 /* ---------- Style match -> auto yarn calculation (entry form) ---------- */
-function setSel(el,val){if(val&&![...el.options].some(o=>o.value===val))el.add(new Option(val,val));el.value=val||''}
+function setSel(el,val){if(!el)return;if(val&&![...el.options].some(o=>o.value===val))el.add(new Option(val,val));el.value=val||''}
 function autoStyle(force){const st=$('#f_style').value.trim(),m=$('#stmsg');if(!st){m.textContent='';return}
- const ref=[...S.orders].reverse().find(x=>String(x.style)===st&&x.id!==EF.id&&x.cons&&YN.some(n=>x['y'+n]));
+ const ref=findStyleSpec(st,EF.id);
  if(!ref){m.textContent='';return}
  const empty=!$('#f_cons').value&&YN.every(n=>!$('#f_y'+n).value);
  if(empty||force===true){$('#f_cons').value=ref.cons;YN.forEach(n=>{setSel($('#f_y'+n),ref['y'+n]||'');$('#f_p'+n).value=ref['p'+n]?+(ref['p'+n]*100).toFixed(2):''});
   if(!$('#f_desc').value)$('#f_desc').value=ref.desc||'';
-  m.innerHTML=`<span class="pos">&#10003; Style mile geche (PO ${esc(ref.po)}): consumption o yarn auto-fill hoyeche, yarn calculation niche dekhaccche.</span>`;calcP()}
- else m.innerHTML=`Style mile geche (PO ${esc(ref.po)}) &mdash; <button class="g" onclick="autoStyle(true)">Oi style-er yarn data bosan</button>`}
+  m.innerHTML=`<span class="pos">&#10003; Style mile geche (${esc(ref._src)}): consumption o yarn auto-fill hoyeche, yarn calculation niche dekhaccche.</span>`;calcP()}
+ else m.innerHTML=`Style mile geche (${esc(ref._src)}) &mdash; <button class="g" onclick="autoStyle(true)">Oi style-er yarn data bosan</button>`}
 
 /* ---------- Migration from the old storage ---------- */
 async function migrate(){if(!isAdmin)return;
@@ -413,7 +559,7 @@ async function migrate(){if(!isAdmin)return;
  try{const{data,error}=await DB.from('dashboard_state').select('data').eq('id','main').maybeSingle();if(error)throw error;
   const old=(data&&data.data)||{},ov=old.ov||{},Lst=[];
   BASE.forEach((a,i)=>{const id='b'+i;if(ov[id]===null)return;Lst.push(ov[id]||Object.assign({id},zip(a)))});(old.added||[]).forEach(o=>Lst.push(o));
-  S.orders=Lst.map(o=>Object.assign({opd:'',y5:'',p5:'',y6:'',p6:''},o));S.pur=(old.pur||[]).map(p=>Object.assign({k:'buy',ih:''},p));if(old.set)S.set=Object.assign({},S.set,old.set);
+  S.orders=Lst.map(o=>Object.assign({opd:'',y5:'',p5:'',y6:'',p6:'',y7:'',p7:'',y8:'',p8:''},o));S.pur=(old.pur||[]).map(p=>Object.assign({k:'buy',ih:''},p));if(old.set)S.set=Object.assign({},S.set,old.set);
   save('orders','pur','set');alert(S.orders.length+' order ar '+S.pur.length+' yarn purchase Google Sheet-e pathano hocche.');show(tab)}
  catch(e){alert('Migrate hoyni: '+e.message)}}
 function storageCard(){return `<div class="c" style="margin-top:12px"><h3>Data storage</h3><p class="note">Sob data (orders, yarn purchase / loan, settings) shudhu Google Sheet-er 3-ta tab-e save hoy: <b>Dashboard_Orders</b>, <b>Dashboard_YarnPurchase</b>, <b>Dashboard_Settings</b>. Onno kothao save hoy na.</p><div class="row"><button class="g" onclick="reloadSheet()">Reload from Google Sheet</button><button class="g" onclick="migrate()">Purano data &rarr; Google Sheet</button></div></div>`}
