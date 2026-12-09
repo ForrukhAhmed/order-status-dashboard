@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Order Status Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://xokevhfijwrfvhwblwqj.supabase.co" crossorigin><link rel="preconnect" href="https://script.google.com" crossorigin>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4"></script>
 <style>
 :root{--bg:#f3f5f9;--card:#fff;--tx:#1b2433;--mut:#6b7587;--bd:#dde2ea;--ac:#1f3a68;--ok:#1a8f5a;--bad:#d1453b;--warn:#c98a10;--hi:#fff8d6;--inc:#fff1e0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141d;--card:#18202d;--tx:#e6ebf3;--mut:#93a0b5;--bd:#2a3546;--ac:#6f9cf0;--ok:#3fc58a;--bad:#ff7a70;--warn:#e6b04a;--hi:#3a3416;--inc:#3a2a12;color-scheme:dark}}
@@ -71,9 +71,10 @@ body.viewer .admin-only{display:none!important}
 </style></head><body>
 <header><h1>ORDER STATUS DASHBOARD</h1><p>Orders, shipments, yarn booking, yarn purchase &amp; loan &mdash; one place</p>
 <div id="authbar"></div><nav id="nav"></nav></header>
-<main id="main"></main>
+<main id="main"><p class="note" style="padding:20px">Loading...</p></main>
 <script>
-const BASE=[];let _xp=null;
+const BASE=[];let _xp=null,_cp=null;
+const loadC=()=>window.Chart?Promise.resolve():(_cp||(_cp=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';s.onload=res;s.onerror=()=>{_cp=null;rej()};document.head.appendChild(s)})));
 const loadX=()=>window.XLSX?Promise.resolve():(_xp||(_xp=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=res;s.onerror=()=>{_xp=null;rej(new Error('Excel library load hoyni (internet check korun)'))};document.head.appendChild(s)})));
 const CK=()=>'osd_cache_'+(currentUser?currentUser.id:'');
 const K=['style','desc','dept','po','pack','pcs','ship','act','cur','fob','cons','y1','p1','y2','p2','y3','p3','y4','p4'];
@@ -153,7 +154,7 @@ async function reloadSheet(){try{await loadSharedData()}catch(e){alert(e.message
 async function pollSheet(){if(!currentUser||!remoteReady||saving||PEND.size||document.hidden||tab==='form'||tab==='set'||tab==='data'||tab==='yp'||tab==='styles')return;
  try{const r=await gs('load');if(!r.ok)return;const h=hashOf(r);if(lastHash===null){lastHash=h;return}if(h!==lastHash){applyLoad(r);show(tab)}}catch(e){}}
 window.addEventListener('beforeunload',e=>{if(PEND.size||saving){e.preventDefault();e.returnValue=''}});
-async function startApp(session){currentUser=session.user;isAdmin=currentUser.id===ADMIN_UID;document.body.classList.toggle('viewer',!isAdmin);authBar();try{await loadSharedData()}catch(e){$('#main').innerHTML=`<div class="login"><h2>Unable to load dashboard</h2><p class="neg">${esc(e.message)}</p><button class="b" onclick="signOut()">Sign out</button></div>`}}
+async function startApp(session){loadC();currentUser=session.user;isAdmin=currentUser.id===ADMIN_UID;document.body.classList.toggle('viewer',!isAdmin);authBar();try{await loadSharedData()}catch(e){$('#main').innerHTML=`<div class="login"><h2>Unable to load dashboard</h2><p class="neg">${esc(e.message)}</p><button class="b" onclick="signOut()">Sign out</button></div>`}}
 
 const asof=()=>S.set.asof||today();
 function zip(a){const o={};K.forEach((k,i)=>o[k]=a[i]);return o}
@@ -167,7 +168,7 @@ e.st=!o.act?'Pending':(e.days<+S.set.thr?'Late':'On Time');
 e.req=o.cons?(+o.cons/12*e.tp)/+S.set.yld:0;
 e.yk=YN.map(n=>o['y'+n]?e.req*(+o['p'+n]||0):0);e.miss=miss(o);e._q=[o.po,o.style,o.desc,o.dept].join(' ').toLowerCase();return e}
 function orders(){if(ORD_CACHE&&CACHE_VER===ORD_VER)return ORD_CACHE;ORD_CACHE=S.orders.map(enr);CACHE_VER=ORD_VER;return ORD_CACHE}
-function mk(id,cfg){if(CH[id])CH[id].destroy();const el=document.getElementById(id);if(!el||!window.Chart)return;const t=getComputedStyle(document.documentElement).getPropertyValue('--mut');Chart.defaults.color=t;Chart.defaults.animation=false;CH[id]=new Chart(el,cfg)}
+function mk(id,cfg){if(CH[id])CH[id].destroy();const el=document.getElementById(id);if(!el)return;if(!window.Chart){loadC().then(()=>{if(document.getElementById(id)===el)mk(id,cfg)}).catch(()=>{});return}const t=getComputedStyle(document.documentElement).getPropertyValue('--mut');Chart.defaults.color=t;Chart.defaults.animation=false;CH[id]=new Chart(el,cfg)}
 function sel(id,opts,val,fn){return `<select id="${id}" onchange="${fn}">${opts.map(o=>`<option${String(o)===String(val)?' selected':''}>${esc(o)}</option>`).join('')}</select>`}
 const yrs=()=>['All',...[...new Set(orders().map(o=>o.yr).filter(Boolean))].sort()];
 const tag=s=>`<span class="tag ${s.replace(' ','')}">${s}</span>`;
@@ -597,5 +598,5 @@ async function migrate(){if(!isAdmin)return;
  catch(e){alert('Migrate hoyni: '+e.message)}}
 function storageCard(){return `<div class="c" style="margin-top:12px"><h3>Data storage</h3><p class="note">Sob data Google Sheet-e save hoy: <b>Dashboard_Orders</b>, <b>Dashboard_YarnPurchase</b>, <b>Dashboard_Settings</b>.</p><div class="row"><button class="g" onclick="reloadSheet()">Reload from Google Sheet</button><button class="g" onclick="migrate()">Purano data &rarr; Google Sheet</button></div></div>`}
 
-(async()=>{try{DB=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);const{data,error}=await DB.auth.getSession();if(error)throw error;if(data.session){await startApp(data.session)}else{loginView()}DB.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session&&!currentUser){setTimeout(()=>startApp(session),0)}else if(event==='SIGNED_OUT'){currentUser=null;isAdmin=false;remoteReady=false;loginView('')}});setInterval(pollSheet,120000)}catch(e){loginView(e.message)}})();
+window.addEventListener('DOMContentLoaded',async()=>{try{DB=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);const{data,error}=await DB.auth.getSession();if(error)throw error;if(data.session){await startApp(data.session)}else{loginView()}DB.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session&&!currentUser){setTimeout(()=>startApp(session),0)}else if(event==='SIGNED_OUT'){currentUser=null;isAdmin=false;remoteReady=false;loginView('')}});setInterval(pollSheet,120000)}catch(e){loginView(e.message)}});
 </script></body></html>
