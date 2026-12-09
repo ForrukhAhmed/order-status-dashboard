@@ -4,7 +4,6 @@
 <title>Order Status Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{--bg:#f3f5f9;--card:#fff;--tx:#1b2433;--mut:#6b7587;--bd:#dde2ea;--ac:#1f3a68;--ok:#1a8f5a;--bad:#d1453b;--warn:#c98a10;--hi:#fff8d6;--inc:#fff1e0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141d;--card:#18202d;--tx:#e6ebf3;--mut:#93a0b5;--bd:#2a3546;--ac:#6f9cf0;--ok:#3fc58a;--bad:#ff7a70;--warn:#e6b04a;--hi:#3a3416;--inc:#3a2a12;color-scheme:dark}}
@@ -74,7 +73,9 @@ body.viewer .admin-only{display:none!important}
 <div id="authbar"></div><nav id="nav"></nav></header>
 <main id="main"></main>
 <script>
-const BASE=[]; /* purano built-in seed rows: shudhu one-time "Purano data -> Google Sheet" migrate-er jonno chhilo */
+const BASE=[];let _xp=null;
+const loadX=()=>window.XLSX?Promise.resolve():(_xp||(_xp=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=res;s.onerror=()=>{_xp=null;rej(new Error('Excel library load hoyni (internet check korun)'))};document.head.appendChild(s)})));
+const CK=()=>'osd_cache_'+(currentUser?currentUser.id:'');
 const K=['style','desc','dept','po','pack','pcs','ship','act','cur','fob','cons','y1','p1','y2','p2','y3','p3','y4','p4'];
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const $=s=>document.querySelector(s);
@@ -84,25 +85,25 @@ const today=()=>new Date().toISOString().slice(0,10);
 const DEFSET={eur:1.1,yld:0.88,thr:1,asof:'',yarns:['20/s Cotton','24/s Cotton','26/s Cotton','28/s Cotton','30/s Cotton','34/s Cotton','10/s CVC','16/s CVC','75D','20/s Cotton Slub','20/s long Cotton Slub'],depts:['MAIN','NOOS','JUNIOR','LIC']};
 let S={orders:[],pur:[],styles:[],set:JSON.parse(JSON.stringify(DEFSET))};
 let DB=null,saveT,tab='dash',CH={},currentUser=null,isAdmin=false,remoteReady=false,saving=false,lastHash='',IMSG='',PENDING_TARGET_STYLE='';
+let ORD_CACHE=null,ORD_VER=0,CACHE_VER=-1;
+const invOrd=()=>ORD_VER++;
 const PEND=new Set();
-/* ====== Google Sheet storage: paste your Apps Script Web App URL here ====== */
 const GS_URL='https://script.google.com/macros/s/AKfycbxvZRPlUfhwD33-M_QB3UjaNdvQk-Iq8041VFlIE5Z9AjLE3Xr_1SZONwj9tW1aoTb0/exec';
 const SUPABASE_URL='https://xokevhfijwrfvhwblwqj.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_tH1Wn394WuyVY9zaYefe7Q_CLQQsirU';
 const ADMIN_UID='dd086426-c4d0-408e-9e08-a8138b57cf0f';
-const LOWSTK=100; /* kg: er kom hole red mark */
-const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:90,yr:'All',mo:'All'},EF={id:null,prefill:null},ST={q:'',editId:null};
+const LOWSTK=100;
+const F={yr:'2026',dept:'All',mo:'All'},YB={yr:'2026',dept:'All',basis:'ship',from:'',to:''},YP={from:'',to:'',y:'All',basis:'act'},DE={q:'',pg:0,f:'all',z:100,yr:'All',mo:'All'},EF={id:null,prefill:null},ST={q:'',editId:null};
 const YN=[1,2,3,4,5,6,7,8];
 const FIELDS=['id','style','desc','dept','po','pack','pcs','opd','ship','act','cur','fob','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
 const STYLE_FIELDS=['id','style','desc','cons',...YN.flatMap(n=>['y'+n,'p'+n])];
 const NUMF=['pack','pcs','fob','cons'];
 const p2=n=>String(n).padStart(2,'0');
-/* yarn transaction types: purchase + loan (nilam/dilam) + porishod (repayment) */
 const PK={buy:'Purchase',lin:'Loan nilam (borrowed)',lout:'Loan dilam (lent)',rin:'Porishod dilam (repaid)',rout:'Porishod peyechi (received back)'};
 const PKS={buy:'Purchase',lin:'Loan nilam',lout:'Loan dilam',rin:'Porishod dilam',rout:'Porishod peyechi'};
 const SIGN={buy:1,lin:1,rout:1,lout:-1,rin:-1};
 const BL={act:'shipped orders (actual ship date)',asof:'ship date up to as-of date',all:'all booked orders (ship date)'};
-/* date parser: returns '' for blank, null for unreadable, else yyyy-mm-dd */
+
 function pd(v){if(v===''||v==null)return '';
  if(v instanceof Date)return isNaN(v)?null:v.toISOString().slice(0,10);
  if(typeof v==='number'){return(v>20000&&v<80000)?new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10):null}
@@ -117,7 +118,6 @@ function toRow(o){const r={};FIELDS.forEach(k=>{let v=o[k];if(v==null)v='';if(/^
 function fromRow(r){const o={};FIELDS.forEach(k=>{let v=r[k];if(v==null)v='';if(NUMF.includes(k))v=v===''?'':(+v||0);else if(/^p\d$/.test(k))v=v===''?'':+((+v||0)/100).toFixed(6);else if(k==='opd'||k==='ship'||k==='act')v=pd(v)||'';else v=String(v).trim();o[k]=v});return o}
 function toStyleRow(st){const r={};STYLE_FIELDS.forEach(k=>{let v=st[k];if(v==null)v='';if(/^p\d$/.test(k)){v=(v===''||!st['y'+k[1]])?'':+(+v*100).toFixed(4)}r[k]=v});return r}
 function fromStyleRow(r){const o={};STYLE_FIELDS.forEach(k=>{let v=r[k];if(v==null)v='';if(k==='cons')v=v===''?'':(+v||0);else if(/^p\d$/.test(k))v=v===''?'':+((+v||0)/100).toFixed(6);else v=String(v).trim();o[k]=v});return o}
-/* In-house date + loan type are stored inside the existing "ref" column as " ¦k=lin ¦ih=2026-11-20" so the Google Apps Script needs no change */
 const toP=p=>{let r=String(p.ref||'');if(p.k&&p.k!=='buy')r+=' ¦k='+p.k;if(p.ih)r+=' ¦ih='+p.ih;return{id:p.id||'',d:p.d||'',y:p.y||'',sup:p.sup||'',ref:r,qty:+p.qty||0}};
 const fromP=r=>{const parts=String(r.ref==null?'':r.ref).split('¦'),o={id:String(r.id||'').trim(),d:pd(r.d)||'',y:String(r.y==null?'':r.y).trim(),sup:String(r.sup==null?'':r.sup).trim(),ref:parts[0].trim(),qty:+r.qty||0,k:'buy',ih:''};
  parts.slice(1).forEach(t=>{const m=t.trim().match(/^(k|ih)=(.*)$/);if(m){if(m[1]==='k'&&PK[m[2].trim()])o.k=m[2].trim();if(m[1]==='ih')o.ih=pd(m[2].trim())||''}});return o};
@@ -129,23 +129,26 @@ function parseSet(r){const d=DEFSET,o={},has=k=>r[k]!==undefined&&r[k]!=='';cons
 const hashOf=r=>JSON.stringify([r.orders,r.pur,r.styles||[],r.set]);
 function setStat(t){const e=$('#savestat');if(e)e.textContent=t}
 async function gs(action,extra={}){
- if(!GS_URL||GS_URL.indexOf('PASTE')===0)throw new Error('Google Apps Script URL set kora hoyni (index.html-er GS_URL).');
+ if(!GS_URL||GS_URL.indexOf('PASTE')===0)throw new Error('Google Apps Script URL set kora hoyni.');
  const{data}=await DB.auth.getSession();if(!data.session)throw new Error('Sign in kora nei');
  const r=await fetch(GS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,token:data.session.access_token},extra))});
- const t=await r.text();try{return JSON.parse(t)}catch(e){throw new Error('Apps Script theke thik response ashe nai. Deploy "Anyone" access diye hoyeche kina dekhun.')}}
+ const t=await r.text();try{return JSON.parse(t)}catch(e){throw new Error('Apps Script theke thik response ashe nai.')}}
 function applyLoad(r){const used=new Set(),fix=(o,i,pre)=>{if(!o.id||used.has(o.id))o.id=pre+Date.now().toString(36)+i;used.add(o.id);return o};
- S.orders=(r.orders||[]).map(fromRow).map((o,i)=>fix(o,i,'m'));S.pur=(r.pur||[]).map(fromP).map((p,i)=>fix(p,i,'q'));S.styles=(r.styles||[]).map(fromStyleRow).map((st,i)=>fix(st,i,'s'));S.set=parseSet(r.set||{});lastHash=hashOf(r)}
+ S.orders=(r.orders||[]).map(fromRow).map((o,i)=>fix(o,i,'m'));S.pur=(r.pur||[]).map(fromP).map((p,i)=>fix(p,i,'q'));S.styles=(r.styles||[]).map(fromStyleRow).map((st,i)=>fix(st,i,'s'));S.set=parseSet(r.set||{});lastHash=hashOf(r);invOrd()}
 function loginView(msg=''){document.body.classList.remove('viewer');$('#nav').innerHTML='';$('#authbar').innerHTML='';$('#main').innerHTML=`<div class="login"><h2>Dashboard Login</h2><p class="note">Sign in with your assigned account to access the shared dashboard.</p><form onsubmit="signIn(event)"><label>Email<input id="loginEmail" type="email" required autocomplete="username"></label><label>Password<input id="loginPassword" type="password" required autocomplete="current-password"></label><button class="b" type="submit">Sign in</button></form><p class="msg neg" id="loginMsg">${esc(msg)}</p></div>`}
 async function signIn(e){e.preventDefault();const m=$('#loginMsg');m.textContent='Signing in...';const{error}=await DB.auth.signInWithPassword({email:$('#loginEmail').value.trim(),password:$('#loginPassword').value});if(error)m.textContent=error.message}
-async function signOut(){await DB.auth.signOut();currentUser=null;isAdmin=false;remoteReady=false;loginView('You have signed out.')}
+async function signOut(){await DB.auth.signOut();try{localStorage.removeItem(CK())}catch(e){}currentUser=null;isAdmin=false;remoteReady=false;loginView('You have signed out.')}
 function authBar(){const role=isAdmin?'Admin':'Viewer';$('#authbar').innerHTML=`<span id="savestat"></span><span>${esc(currentUser.email||'')} · ${role}</span><button onclick="signOut()">Sign out</button>`}
-function save(...w){if(!isAdmin||!remoteReady)return;w.forEach(x=>PEND.add(x));setStat('Saving to Google Sheet...');clearTimeout(saveT);saveT=setTimeout(flush,500)}
-async function flush(){if(saving){saveT=setTimeout(flush,400);return}const w=[...PEND];PEND.clear();if(!w.length)return;saving=true;
+function save(...w){if(!isAdmin)return;if(!remoteReady){setStat('Loading shesh hole edit korun');return}if(w.includes('orders')||w.includes('set'))invOrd();w.forEach(x=>PEND.add(x));setStat('Saving...');clearTimeout(saveT);saveT=setTimeout(flush,2500)}
+async function flush(){if(saving){saveT=setTimeout(flush,500);return}const w=[...PEND];PEND.clear();if(!w.length)return;saving=true;setStat('Syncing to Google Sheet...');
  try{const b={};if(w.includes('orders'))b.orders=S.orders.map(toRow);if(w.includes('pur'))b.pur=S.pur.map(toP);if(w.includes('styles'))b.styles=S.styles.map(toStyleRow);if(w.includes('set'))b.set=toSet(S.set);
-  const r=await gs('save',b);if(!r.ok)throw new Error(r.error);lastHash=null;setStat('Saved to Google Sheet '+new Date().toLocaleTimeString())}
- catch(e){if(w.includes('styles')&&!w.includes('orders')&&!w.includes('pur')&&!w.includes('set')){setStat('Styles saved locally (Sheet tab optional)');return}
+  const r=await gs('save',b);if(!r.ok)throw new Error(r.error);lastHash=null;setStat('Saved '+new Date().toLocaleTimeString())}
+ catch(e){if(w.includes('styles')&&!w.includes('orders')&&!w.includes('pur')&&!w.includes('set')){setStat('Styles saved locally');return}
   w.forEach(x=>PEND.add(x));setStat('SAVE FAILED');alert('Google Sheet-e save hoyni: '+e.message)}finally{saving=false}}
-async function loadSharedData(){const r=await gs('load');if(!r.ok)throw new Error(r.error);applyLoad(r);remoteReady=true;setStat('Google Sheet connected');show(tab)}
+async function loadSharedData(){let c=null;try{c=JSON.parse(localStorage.getItem(CK())||'null')}catch(e){}
+ if(c&&c.orders&&!remoteReady){applyLoad(c);setStat('Cache theke dekhacchi, latest ashche...');show(tab)}
+ const r=await gs('load');if(!r.ok)throw new Error(r.error);applyLoad(r);remoteReady=true;setStat('Connected');show(tab);
+ try{localStorage.setItem(CK(),JSON.stringify(r))}catch(e){}}
 async function reloadSheet(){try{await loadSharedData()}catch(e){alert(e.message)}}
 async function pollSheet(){if(!currentUser||!remoteReady||saving||PEND.size||document.hidden||tab==='form'||tab==='set'||tab==='data'||tab==='yp'||tab==='styles')return;
  try{const r=await gs('load');if(!r.ok)return;const h=hashOf(r);if(lastHash===null){lastHash=h;return}if(h!==lastHash){applyLoad(r);show(tab)}}catch(e){}}
@@ -154,27 +157,27 @@ async function startApp(session){currentUser=session.user;isAdmin=currentUser.id
 
 const asof=()=>S.set.asof||today();
 function zip(a){const o={};K.forEach((k,i)=>o[k]=a[i]);return o}
-/* order e-te kon kon info nai */
 function miss(o){const m=[];if(!o.opd)m.push('Order date');if(o.pack===''||o.pcs===''||o.pack==null||o.pcs==null)m.push('Qty');if(o.fob===''||o.fob==null)m.push('FOB');if(!o.cons)m.push('Consumption');
  if(!YN.some(n=>o['y'+n]))m.push('Yarn');else{const t=YN.reduce((s,n)=>s+(+o['p'+n]||0),0);if(Math.abs(t-1)>1e-4)m.push('Yarn %')}return m}
+const dayNum=s=>s?Date.UTC(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10))/864e5:NaN;
 function enr(o){const e=Object.assign({},o);e.tp=(+o.pack||0)*(+o.pcs||0);e.val=(+o.pack||0)*(+o.fob||0);e.usd=e.val*(o.cur==='EUR'?+S.set.eur:1);
 e.yr=o.ship?+o.ship.slice(0,4):0;e.mo=o.ship?+o.ship.slice(5,7)-1:-1;
-e.days=o.act&&o.ship?Math.round((new Date(o.ship)-new Date(o.act))/864e5):null;
+e.days=o.act&&o.ship?Math.round(dayNum(o.ship)-dayNum(o.act)):null;
 e.st=!o.act?'Pending':(e.days<+S.set.thr?'Late':'On Time');
 e.req=o.cons?(+o.cons/12*e.tp)/+S.set.yld:0;
-e.yk=YN.map(n=>o['y'+n]?e.req*(+o['p'+n]||0):0);e.miss=miss(o);return e}
-function orders(){return S.orders.map(enr)}
-function mk(id,cfg){if(CH[id])CH[id].destroy();const el=document.getElementById(id);if(!el||!window.Chart)return;const t=getComputedStyle(document.documentElement).getPropertyValue('--mut');Chart.defaults.color=t;CH[id]=new Chart(el,cfg)}
+e.yk=YN.map(n=>o['y'+n]?e.req*(+o['p'+n]||0):0);e.miss=miss(o);e._q=[o.po,o.style,o.desc,o.dept].join(' ').toLowerCase();return e}
+function orders(){if(ORD_CACHE&&CACHE_VER===ORD_VER)return ORD_CACHE;ORD_CACHE=S.orders.map(enr);CACHE_VER=ORD_VER;return ORD_CACHE}
+function mk(id,cfg){if(CH[id])CH[id].destroy();const el=document.getElementById(id);if(!el||!window.Chart)return;const t=getComputedStyle(document.documentElement).getPropertyValue('--mut');Chart.defaults.color=t;Chart.defaults.animation=false;CH[id]=new Chart(el,cfg)}
 function sel(id,opts,val,fn){return `<select id="${id}" onchange="${fn}">${opts.map(o=>`<option${String(o)===String(val)?' selected':''}>${esc(o)}</option>`).join('')}</select>`}
 const yrs=()=>['All',...[...new Set(orders().map(o=>o.yr).filter(Boolean))].sort()];
 const tag=s=>`<span class="tag ${s.replace(' ','')}">${s}</span>`;
 function tbl(h,rows,nc=[]){return `<div class="w"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n':''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
 
-/* ---------- Style Library lookup & Unique Missing Styles (Style -> Consumption + Yarn %) ---------- */
+/* ---------- Style Library lookup & Unique Missing Styles ---------- */
 function findStyleSpec(styleNo,excludeId=''){const s=String(styleNo||'').trim().toLowerCase();if(!s)return null;
  const lib=[...(S.styles||[])].reverse().find(x=>String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
  if(lib)return Object.assign({},lib,{_src:'Style Library'});
- const ord=[...S.orders].reverse().find(x=>x.id!==excludeId&&String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
+ let ord=null;for(let i=S.orders.length-1;i>=0;i--){const x=S.orders[i];if(x.id!==excludeId&&x.cons&&String(x.style||'').trim().toLowerCase()===s&&YN.some(n=>x['y'+n])){ord=x;break}}
  return ord?Object.assign({},ord,{_src:'PO '+ord.po}):null}
 function applySpecToOrder(o,ref){let chg=false;
  if(!o.cons&&ref.cons){o.cons=+ref.cons;chg=true}
@@ -187,11 +190,10 @@ function syncStyleToLibrary(o){if(!o||!o.style||!o.cons||!YN.some(n=>o['y'+n]))r
  const rec={id:ex?ex.id:'st_'+Date.now().toString(36),style:String(o.style).trim(),desc:o.desc||(ex?ex.desc:''),cons:+o.cons};
  YN.forEach(n=>{rec['y'+n]=o['y'+n]||'';rec['p'+n]=o['y'+n]?(+o['p'+n]||0):''});
  if(ex)S.styles=S.styles.map(x=>x.id===ex.id?rec:x);else S.styles.push(rec);
- /* Auto-apply saved style spec to any existing orders of this style that are missing cons / yarn */
  let autoHit=0;
  S.orders.forEach(ord=>{if(String(ord.style||'').trim().toLowerCase()===key&&applySpecToOrder(ord,rec))autoHit++});
+ if(autoHit)invOrd();
  return {saved:true,autoHit}}
-/* Unique styles from orders that are missing Consumption, Yarn, or Yarn % (grouped by Style No.) */
 function missingStyleGroups(){const map=new Map();
  orders().forEach(o=>{const st=String(o.style||'').trim();if(!st)return;
   const need=[];if(!o.cons)need.push('Consumption');if(!YN.some(n=>o['y'+n]))need.push('Yarn');else if(o.miss.includes('Yarn %'))need.push('Yarn %');
@@ -201,7 +203,6 @@ function missingStyleGroups(){const map=new Map();
   const g=map.get(k);g.poCount++;if(o.po)g.pos.push(o.po);if(!g.desc&&o.desc)g.desc=o.desc;
   need.forEach(x=>g.missing.add(x))});
  return [...map.values()].map(g=>({style:g.style,desc:g.desc,poCount:g.poCount,pos:g.pos,missing:[...g.missing]})).sort((a,b)=>b.poCount-a.poCount||a.style.localeCompare(b.style))}
-/* Match cost-sheet short count (e.g. "20/s", "75D/36F", "70/D") to Settings yarn list (e.g. "20/s Cotton", "75D") */
 function matchSettingYarn(raw,fabHint=''){
  const t=String(raw||'').trim();if(!t)return '';
  const list=S.set.yarns||[],tl=t.toLowerCase(),hint=String(fabHint||'').toLowerCase();
@@ -271,21 +272,28 @@ const rows=dp.map(d=>{const x=D.filter(o=>o.dept===d),s=x.filter(o=>o.act);retur
 const s2=D.filter(o=>o.act);rows.push(`<tr class="tot"><td>Total (all depts)</td><td class="n">${nf(D.length)}</td><td class="n">${nf(sum(D,'tp'))}</td><td class="n">${nf(sum(D,'usd'))}</td><td class="n">${s2.length?Math.round(s2.filter(o=>o.st==='On Time').length/s2.length*100)+'%':'-'}</td></tr>`);
 $('#dt').innerHTML=tbl(['Dept','Orders','Total pcs','Value (USD eq.)','On-time %'],rows,[1,2,3,4])};
 
-/* ---------- Style Library (missing unique styles + upload + saved styles) ---------- */
+/* ---------- Style Library (fast partial render) ---------- */
 function triggerMissingUpload(styleNo){PENDING_TARGET_STYLE=styleNo||'';$('#xcs').click()}
+function renderStyleTables(){
+ const q=ST.q.trim().toLowerCase();
+ const missAll=missingStyleGroups();
+ const missVis=missAll.filter(g=>!q||[g.style,g.desc,g.missing.join(' '),g.pos.join(' ')].join(' ').toLowerCase().includes(q));
+ const missRows=missVis.map((g,idx)=>`<tr class="inc"><td><b>${esc(g.style)}</b></td><td>${esc(g.desc||'-')}</td><td class="n">${nf(g.poCount)}</td><td><span class="neg">${esc(g.missing.join(', '))}</span></td><td><button class="g" id="mu_${idx}" onclick="triggerMissingUpload(this.dataset.st)" data-st="${esc(g.style)}">&#8679; Upload Cost Sheet</button></td></tr>`);
+ const list=(S.styles||[]).filter(x=>!q||[x.style,x.desc,...YN.map(n=>x['y'+n]||'')].join(' ').toLowerCase().includes(q));
+ const poCnt={};S.orders.forEach(o=>{const k=String(o.style||'').trim().toLowerCase();if(k)poCnt[k]=(poCnt[k]||0)+1});
+ const rows=list.map(x=>{const t=YN.reduce((s,n)=>s+(+x['p'+n]||0),0);
+  const yb=YN.filter(n=>x['y'+n]).map(n=>`${esc(x['y'+n])} (${+(+x['p'+n]*100).toFixed(2)}%)`).join(', ')||'-';
+  const usedOrd=poCnt[String(x.style||'').trim().toLowerCase()]||0;
+  return `<tr><td><b>${esc(x.style)}</b></td><td>${esc(x.desc||'-')}</td><td class="n">${nf(+x.cons||0,3)}</td><td>${yb}</td><td class="n">${Math.abs(t-1)<1e-3?'<span class="pos">100%</span>':'<span class="neg">'+(+(t*100).toFixed(2))+'%</span>'}</td><td class="n">${nf(usedOrd)}</td><td><button class="g" onclick="useStyleInOrder('${x.id}')">+ New Order</button> <button class="g" onclick="editStyleSpec('${x.id}')">Edit</button> <button class="g" id="stx${x.id}" onclick="delStyleSpec('${x.id}')">Delete</button></td></tr>`});
+ const stSum=$('#st_sum'),missBox=$('#st_miss_box'),savedBox=$('#st_saved_box');
+ if(stSum)stSum.innerHTML=`Missing unique styles: <b class="neg">${nf(missAll.length)}</b> &nbsp;|&nbsp; Saved styles: <b>${nf((S.styles||[]).length)}</b>`;
+ if(missBox)missBox.innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><h3 style="margin:0">Styles missing consumption / yarn % (${nf(missVis.length)} unique style${missVis.length===1?'':'s'})</h3><span class="note">Same style-er onek PO thakleo ekta row dekhabe. Pashe upload dile cost sheet theke data auto-bosbe.</span></div>${missVis.length?tbl(['Style no.','Description','Missing POs','Missing info','Cost sheet'],missRows,[2]):'<p class="pos">&#10003; Order-e kono style-er consumption ba yarn % missing nei.</p>'}`;
+ if(savedBox)savedBox.innerHTML=`<h3>Saved styles</h3>${list.length?tbl(['Style no.','Description','Cons. kg/dz','Yarn & %','Total %','Matched POs','Actions'],rows,[2,4,5]):'<p class="note">Ekhono kono style save kora hoyni.</p>'}`;
+}
 V.styles=()=>{const ed=ST.editId?(S.styles||[]).find(x=>x.id===ST.editId):null;
 const ys=['',...new Set([...S.set.yarns,...(ed?YN.map(n=>ed['y'+n]).filter(Boolean):[])])];
-const q=ST.q.trim().toLowerCase();
-const missAll=missingStyleGroups();
-const missVis=missAll.filter(g=>!q||[g.style,g.desc,g.missing.join(' '),g.pos.join(' ')].join(' ').toLowerCase().includes(q));
-const missRows=missVis.map((g,idx)=>`<tr class="inc"><td><b>${esc(g.style)}</b></td><td>${esc(g.desc||'-')}</td><td class="n">${nf(g.poCount)}</td><td><span class="neg">${esc(g.missing.join(', '))}</span></td><td><button class="g" id="mu_${idx}" onclick="triggerMissingUpload(this.dataset.st)" data-st="${esc(g.style)}">&#8679; Upload Cost Sheet</button></td></tr>`);
-const list=(S.styles||[]).filter(x=>!q||[x.style,x.desc,...YN.map(n=>x['y'+n]||'')].join(' ').toLowerCase().includes(q));
-const rows=list.map(x=>{const t=YN.reduce((s,n)=>s+(+x['p'+n]||0),0);
- const yb=YN.filter(n=>x['y'+n]).map(n=>`${esc(x['y'+n])} (${+(+x['p'+n]*100).toFixed(2)}%)`).join(', ')||'-';
- const usedOrd=S.orders.filter(o=>String(o.style||'').trim().toLowerCase()===String(x.style||'').trim().toLowerCase()).length;
- return `<tr><td><b>${esc(x.style)}</b></td><td>${esc(x.desc||'-')}</td><td class="n">${nf(+x.cons||0,3)}</td><td>${yb}</td><td class="n">${Math.abs(t-1)<1e-3?'<span class="pos">100%</span>':'<span class="neg">'+(+(t*100).toFixed(2))+'%</span>'}</td><td class="n">${nf(usedOrd)}</td><td><button class="g" onclick="useStyleInOrder('${x.id}')">+ New Order</button> <button class="g" onclick="editStyleSpec('${x.id}')">Edit</button> <button class="g" id="stx${x.id}" onclick="delStyleSpec('${x.id}')">Delete</button></td></tr>`});
-$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search style / yarn / missing<input id="st_q" value="${esc(ST.q)}" oninput="ST.q=this.value;V.styles();$('#st_q').focus();$('#st_q').setSelectionRange(99,99)"></label><span class="note">Missing unique styles: <b class="neg">${nf(missAll.length)}</b> &nbsp;|&nbsp; Saved styles: <b>${nf((S.styles||[]).length)}</b></span></div>
-<div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h3 style="margin:0">Styles missing consumption / yarn % (${nf(missVis.length)} unique style${missVis.length===1?'':'s'})</h3><span class="note">Same style-er onek PO thakleo ekta kore row dekhano hoyeche. Pashe upload dile cost sheet theke data auto-bosbe.</span></div>${missVis.length?tbl(['Style no.','Description','Missing POs','Missing info','Cost sheet'],missRows,[2]):'<p class="pos">&#10003; Order-e kono style-er consumption ba yarn % missing nei.</p>'}</div>
+$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search style / yarn / missing<input id="st_q" value="${esc(ST.q)}" oninput="ST.q=this.value;clearTimeout(window._sq);window._sq=setTimeout(renderStyleTables,200)"></label><span class="note" id="st_sum"></span></div>
+<div class="c" id="st_miss_box" style="margin-bottom:12px"></div>
 <div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">${ed?'Edit style consumption & yarn %':'Add / upload style consumption & yarn %'}</h3><div><button class="g" onclick="PENDING_TARGET_STYLE='';$('#xcs').click()">&#8679; Upload Cost Sheet (.xlsx)</button><input id="xcs" type="file" accept=".xlsx,.xls" hidden onchange="impCostSheetCons(this)"></div></div>
 <div class="form">
 <label>Style no.<input id="st_style" type="text" value="${ed?esc(ed.style):''}" placeholder="e.g. 22039020"></label>
@@ -297,17 +305,16 @@ $('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search style / yarn / m
 <p class="msg" id="st_fmsg"></p>
 <button class="b" onclick="saveStyleSpec()">${ed?'Update style':'Save to Style Library'}</button> ${ed?'<button class="g" onclick="ST.editId=null;V.styles()">Cancel edit</button>':''} <button class="g" onclick="syncMissingOrdersFromStyles()">Apply to existing orders (missing yarn/cons)</button>
 </div>
-<div class="c"><h3>Saved styles</h3>${list.length?tbl(['Style no.','Description','Cons. kg/dz','Yarn & %','Total %','Matched POs','Actions'],rows,[2,4,5]):'<p class="note">Ekhono kono style save kora hoyni. Uporer missing style-er pashe upload korun ba form theke add korun.</p>'}</div>`;calcStyleP()};
+<div class="c" id="st_saved_box"></div>`;renderStyleTables();calcStyleP()};
 function calcStyleP(){const t=YN.reduce((s,n)=>s+(+$('#st_p'+n).value||0),0),c=+$('#st_cons').value||0,m=$('#st_fmsg');if(!m)return;
  let h=`Total % : <b>${+t.toFixed(2)}</b> ${Math.abs(t-100)<.05?'<span class="pos">OK</span>':'<span class="neg">must be 100%</span>'}`;
  if(c)h+=` &nbsp;|&nbsp; Cons (Col H): <b>${nf(c,3)} kg/dz</b>`;m.innerHTML=h}
 async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';const targetStyle=PENDING_TARGET_STYLE;PENDING_TARGET_STYLE='';if(!f)return;
- try{if(!window.XLSX)throw new Error('Excel library load hoyni (internet check korun)');
+ try{await loadX();
   const buf=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>rej(fr.error);fr.readAsArrayBuffer(f)});
   const wb=XLSX.read(new Uint8Array(buf),{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
   const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
   let styleNo='',desc='',fabCons={},fabDesc={},parts=[];
-  /* 1. Extract Style, Desc, and Col H consumption for Fab A, Fab B, Fab C, etc. */
   for(let r=0;r<aoa.length;r++){const row=aoa[r]||[];
    for(let c=0;c<row.length;c++){const cell=String(row[c]||'').trim();
     if(!styleNo){const m=cell.match(/style\s*ref\s*[:\-]?\s*(.+)/i);if(m&&m[1].trim())styleNo=m[1].trim();else if(/^style\s*ref\s*[:\-]?$/i.test(cell)&&row[c+1])styleNo=String(row[c+1]).trim()}
@@ -320,7 +327,6 @@ async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';const tar
   if(targetStyle)styleNo=targetStyle;
   else if(!styleNo)styleNo=f.name.replace(/[-_].*$/,'').trim();
   if(!(consH>0))throw new Error('Col H-e kono fabric consumption (Fab A/B/C) pawa jayni');
-  /* 2. Extract Yarn Count (Col C) & % (Col E), map to Settings yarn list, and weight by each fabric's Col H consumption */
   let curFab=null,yarnKg={},y0=S.set.yarns.length;
   for(let r=0;r<aoa.length;r++){const row=aoa[r]||[];
    const aVal=String(row[0]||'').trim();
@@ -335,7 +341,6 @@ async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';const tar
      const canonY=matchSettingYarn(yc,fabDesc[curFab]||'');
      yarnKg[canonY]=(yarnKg[canonY]||0)+fabCons[curFab]*share}}}
   if(S.set.yarns.length!==y0)save('set');
-  /* 3. Convert weighted yarn kg into overall % sorted largest first */
   const totYKg=Object.values(yarnKg).reduce((s,v)=>s+v,0);
   const yList=Object.entries(yarnKg).map(([y,kg])=>({y,pct:totYKg>0?(kg/totYKg)*100:0})).sort((a,b)=>b.pct-a.pct);
   if($('#st_style'))$('#st_style').value=styleNo;
@@ -347,7 +352,8 @@ async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';const tar
    $('#st_p'+n).value=item?+item.pct.toFixed(2):''});
   calcStyleP();
   const extra=yList.length>YN.length?` <span class="neg">(Note: ${yList.length} ta yarn ache, prothom ${YN.length} ta bosano hoyeche)</span>`:'';
-  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Style <b>${esc(styleNo)}</b>-er jonno cost sheet (${esc(wb.SheetNames[0])}) theke Col H consumption = <b>${nf(consH,4)} kg/dz</b> (${esc(parts.join(' + '))}) ar Settings yarn list onujayi <b>${yList.length} ta yarn count &amp; %</b> bosano hoyeche. "Save to Style Library" chaplei style o sob missing PO-te boshe jabe.</span>${extra}`}
+  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Style <b>${esc(styleNo)}</b>-er jonno Col H consumption = <b>${nf(consH,4)} kg/dz</b> (${esc(parts.join(' + '))}) ar <b>${yList.length} ta yarn count &amp; %</b> bosano hoyeche. "Save to Style Library" chapun.</span>${extra}`;
+  $('#st_style').scrollIntoView({behavior:'smooth',block:'center'})}
  catch(e){IMSG='<span class="neg">Cost sheet read failed: '+esc(e.message)+'</span>';V.styles()}}
 function saveStyleSpec(){const style=$('#st_style').value.trim(),desc=$('#st_desc').value.trim(),cons=+$('#st_cons').value||0,m=$('#st_fmsg');
  const rec={id:ST.editId||('st_'+Date.now().toString(36)),style,desc,cons:cons||''};
@@ -363,53 +369,60 @@ function saveStyleSpec(){const style=$('#st_style').value.trim(),desc=$('#st_des
  ST.editId=null;
  const key=style.toLowerCase();let autoHit=0;
  S.orders.forEach(ord=>{if(String(ord.style||'').trim().toLowerCase()===key&&applySpecToOrder(ord,rec))autoHit++});
+ if(autoHit)invOrd();
  save(...(autoHit?['styles','orders']:['styles']));
  V.styles();
  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Style <b>${esc(style)}</b> saved${autoHit?' ar oi style-er <b>'+autoHit+' ta missing order</b>-e consumption + yarn % auto-bosano hoyeche':''}.</span>`}
 function editStyleSpec(id){ST.editId=id;V.styles();window.scrollTo(0,0)}
-function delStyleSpec(id){const b=$('#stx'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.styles=S.styles.filter(x=>x.id!==id);save('styles');V.styles()}
+function delStyleSpec(id){const b=$('#stx'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.styles=S.styles.filter(x=>x.id!==id);save('styles');renderStyleTables()}
 function useStyleInOrder(id){const st=(S.styles||[]).find(x=>x.id===id);if(!st)return;EF.id=null;EF.prefill=Object.assign({},st);show('form')}
 function syncMissingOrdersFromStyles(){let hit=0;
  S.orders.forEach(o=>{const ref=findStyleSpec(o.style,o.id);if(!ref)return;if(applySpecToOrder(o,ref))hit++});
- if(hit){save('orders');IMSG=`<span class="pos">&#10003; ${hit} ta order-e consumption / yarn boshano hoyeche.</span>`}
- else IMSG='<span class="note">Update korar moto kono order pawa jayni (sob order-e agei data ache ba style mile ni).</span>';
+ if(hit){invOrd();save('orders');IMSG=`<span class="pos">&#10003; ${hit} ta order-e consumption / yarn boshano hoyeche.</span>`}
+ else IMSG='<span class="note">Update korar moto kono order pawa jayni.</span>';
  V.styles()}
 
-/* ---------- Data Entry (incomplete orders highlighted + inline edit) ---------- */
+/* ---------- Data Entry (fast partial table render + 40 rows/page) ---------- */
 const refFor=o=>o.style?findStyleSpec(o.style,o.id):null;
-const rer=()=>{const y=window.scrollY;V.data();window.scrollTo(0,y)};
 const opts=(list,val)=>[...new Set(['',...list,val||''])].map(o=>`<option value="${esc(o)}"${o===(val||'')?' selected':''}>${esc(o)}</option>`).join('');
-V.data=()=>{const all=orders(),cnt={};all.forEach(o=>cnt[o.po]=(cnt[o.po]||0)+1);const dups=Object.values(cnt).filter(c=>c>1).length,ninc=all.filter(o=>o.miss.length).length;
-const q=DE.q.toLowerCase(),L=all.filter(o=>(!q||[o.po,o.style,o.desc,o.dept].join(' ').toLowerCase().includes(q))&&(DE.f==='all'||(DE.f==='inc'?o.miss.length:!o.miss.length))&&(DE.yr==='All'||String(o.yr)===String(DE.yr))&&(DE.mo==='All'||MON[o.mo]===DE.mo)),P=100,pgs=Math.max(1,Math.ceil(L.length/P));DE.pg=Math.min(DE.pg,pgs-1);window.DEL=L;
-const A=isAdmin;
-const rows=L.slice(DE.pg*P,DE.pg*P+P).map(o=>{const mm=o.miss,has=k=>mm.includes(k),
- inp=(k,t,w,bad)=>A?`<input type="${t}" ${t==='number'?'step="any" ':''}class="${bad?'bad':''}" style="width:${w}px" value="${esc(o[k])}" onchange="setO('${o.id}','${k}',this.value)">`:esc(o[k]);
- const ref=(has('Consumption')||has('Yarn'))?refFor(o):null;
- const yc=A?`<select class="${has('Yarn')?'bad':''}" onchange="setY('${o.id}',1,this.value)">${opts(S.set.yarns,o.y1)}</select> <input type="number" step="any" class="${has('Yarn %')?'bad':''}" style="width:58px" value="${o.p1?+(o.p1*100).toFixed(2):''}" onchange="setP('${o.id}',1,this.value)">%`:(o.y1?esc(o.y1)+' '+(+(o.p1*100).toFixed(1))+'%':'-');
- const more=YN.slice(1).filter(n=>o['y'+n]).map(n=>`<br><span class="note">${esc(o['y'+n])} ${+(o['p'+n]*100).toFixed(1)}%</span>`).join('');
- return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td class="f f1">${esc(o.style)}</td><td class="f f2" title="${esc(o.desc)}">${esc(o.desc)}</td><td class="f f3">${esc(o.dept)}</td><td class="f f4">${esc(o.po)}</td><td>${inp('opd','date',112,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',112)}</td><td>${inp('act','date',112)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="${esc(ref._src)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
-$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;V.data();$('#dq').focus();$('#dq').setSelectionRange(99,99)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;V.data()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option value="inc"${DE.f==='inc'?' selected':''}>Incomplete only (${ninc})</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label><label>Ship year${sel('dy',yrs(),DE.yr,"DE.yr=this.value;DE.pg=0;V.data()")}</label><label>Ship month${sel('dm',['All',...MON],DE.mo,"DE.mo=this.value;DE.pg=0;V.data()")}</label><button class="g" onclick="expOrders()">&#8681; Download Excel</button><label>Zoom<select onchange="DE.z=+this.value;V.data()">${[60,70,80,90,100].map(z=>`<option value="${z}"${DE.z===z?' selected':''}>${z}%</option>`).join('')}</select></label>${A?`<button class="b" onclick="EF.id=null;EF.prefill=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note">Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange rows) &nbsp;|&nbsp; Duplicate POs ${dups} (red rows)</span></div>
-${A?'<p class="note">Orange row = info nai. Red border-wala ghor-e sorasori likhun, change hoye-i save hobe. Style Library ba age-r order-e style thakle "Auto-fill" button-e consumption o yarn ashe.</p>':''}
-${tblD(['Style','Description','Dept','PO','Order placed','Pack qty','Pcs/pack','Total pcs','Ship date','Actual ship','Cur','FOB','Value','Status','Cons. kg/dz','Yarn count & %','Yarn kg','Missing info',''],rows,[7,12,16])}
-<p class="note">Showing ${nf(L.length?DE.pg*P+1:0)}&ndash;${nf(Math.min(L.length,DE.pg*P+P))} of ${nf(L.length)} &nbsp; <button class="g" onclick="DE.pg=Math.max(0,DE.pg-1);V.data()">Prev</button> <button class="g" onclick="DE.pg=Math.min(${pgs-1},DE.pg+1);V.data()">Next</button></p>`};
-function tblD(h,rows,nc=[]){return `<div class="dw" style="zoom:${DE.z}%"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n ':''}${i<4?'f f'+(i+1):''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
+function renderDataTable(){
+ const all=orders(),cnt={};all.forEach(o=>cnt[o.po]=(cnt[o.po]||0)+1);const dups=Object.values(cnt).filter(c=>c>1).length,ninc=all.filter(o=>o.miss.length).length;
+ const q=DE.q.toLowerCase(),L=all.filter(o=>(!q||o._q.includes(q))&&(DE.f==='all'||(DE.f==='inc'?o.miss.length:!o.miss.length))&&(DE.yr==='All'||String(o.yr)===String(DE.yr))&&(DE.mo==='All'||MON[o.mo]===DE.mo)),P=40,pgs=Math.max(1,Math.ceil(L.length/P));DE.pg=Math.min(DE.pg,pgs-1);window.DEL=L;
+ const A=isAdmin,yarnOpts=S.set.yarns;
+ const rows=L.slice(DE.pg*P,DE.pg*P+P).map(o=>{const mm=o.miss,has=k=>mm.includes(k),
+  inp=(k,t,w,bad)=>A?`<input type="${t}" ${t==='number'?'step="any" ':''}class="${bad?'bad':''}" style="width:${w}px" value="${esc(o[k])}" onchange="setO('${o.id}','${k}',this.value)">`:esc(o[k]);
+  const ref=(has('Consumption')||has('Yarn'))?refFor(o):null;
+  const yc=A?`<select class="${has('Yarn')?'bad':''}" onchange="setY('${o.id}',1,this.value)">${opts(yarnOpts,o.y1)}</select> <input type="number" step="any" class="${has('Yarn %')?'bad':''}" style="width:58px" value="${o.p1?+(o.p1*100).toFixed(2):''}" onchange="setP('${o.id}',1,this.value)">%`:(o.y1?esc(o.y1)+' '+(+(o.p1*100).toFixed(1))+'%':'-');
+  const more=YN.slice(1).filter(n=>o['y'+n]).map(n=>`<br><span class="note">${esc(o['y'+n])} ${+(o['p'+n]*100).toFixed(1)}%</span>`).join('');
+  return `<tr class="${cnt[o.po]>1?'dup':(mm.length?'inc':'')}"><td class="f f1">${esc(o.style)}</td><td class="f f2" title="${esc(o.desc)}">${esc(o.desc)}</td><td class="f f3">${esc(o.dept)}</td><td class="f f4">${esc(o.po)}</td><td>${inp('opd','date',112,has('Order date'))}</td><td>${inp('pack','number',72,has('Qty'))}</td><td>${inp('pcs','number',50,has('Qty'))}</td><td class="n">${nf(o.tp)}</td><td>${inp('ship','date',112)}</td><td>${inp('act','date',112)}</td><td>${o.cur}</td><td>${inp('fob','number',64,has('FOB'))}</td><td class="n">${nf(o.val,2)}</td><td>${tag(o.st)}</td><td>${inp('cons','number',64,has('Consumption'))}</td><td>${yc}${more}</td><td class="n">${o.req?nf(o.req):''}</td><td>${mm.length?'<span class="neg">'+mm.join(', ')+'</span>':'<span class="pos">OK</span>'}${A&&ref?` <button class="g" title="${esc(ref._src)} theke" onclick="autoO('${o.id}')">Auto-fill</button>`:''}</td><td>${A?`<button class="g" onclick="editO('${o.id}')">Edit</button> <button class="g" id="x${o.id}" onclick="delO('${o.id}')">Delete</button>`:''}</td></tr>`});
+ if($('#de_stat'))$('#de_stat').innerHTML=`Records ${nf(all.length)} &nbsp;|&nbsp; <span class="neg">Incomplete ${nf(ninc)}</span> (orange) &nbsp;|&nbsp; Duplicate POs ${dups}`;
+ if($('#de_inc_opt'))$('#de_inc_opt').textContent=`Incomplete only (${ninc})`;
+ if($('#de_tbl'))$('#de_tbl').innerHTML=tblD(['Style','Description','Dept','PO','Order placed','Pack qty','Pcs/pack','Total pcs','Ship date','Actual ship','Cur','FOB','Value','Status','Cons. kg/dz','Yarn count & %','Yarn kg','Missing info',''],rows,[7,12,16]);
+ if($('#de_pg'))$('#de_pg').innerHTML=`Showing ${nf(L.length?DE.pg*P+1:0)}&ndash;${nf(Math.min(L.length,DE.pg*P+P))} of ${nf(L.length)} &nbsp; <button class="g" onclick="DE.pg=Math.max(0,DE.pg-1);renderDataTable()">Prev</button> <button class="g" onclick="DE.pg=Math.min(${pgs-1},DE.pg+1);renderDataTable()">Next</button>`;
+}
+V.data=()=>{const A=isAdmin;
+$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search PO / style / dept<input id="dq" value="${esc(DE.q)}" oninput="DE.q=this.value;DE.pg=0;clearTimeout(window._dq);window._dq=setTimeout(renderDataTable,200)"></label><label>Show<select onchange="DE.f=this.value;DE.pg=0;renderDataTable()"><option value="all"${DE.f==='all'?' selected':''}>All orders</option><option id="de_inc_opt" value="inc"${DE.f==='inc'?' selected':''}>Incomplete only</option><option value="ok"${DE.f==='ok'?' selected':''}>Complete only</option></select></label><label>Ship year${sel('dy',yrs(),DE.yr,"DE.yr=this.value;DE.pg=0;renderDataTable()")}</label><label>Ship month${sel('dm',['All',...MON],DE.mo,"DE.mo=this.value;DE.pg=0;renderDataTable()")}</label><button class="g" onclick="expOrders()">&#8681; Download Excel</button>${A?`<button class="b" onclick="EF.id=null;EF.prefill=null;show('form')">+ New order</button> <button class="g" onclick="$('#xo').click()">&#8679; Upload Excel</button><input id="xo" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impOrders(this)"> <button class="g" onclick="tplOrders()">Excel template</button>`:''}<span class="note" id="de_stat"></span></div>
+${A?'<p class="note">Orange row = info nai. Red border-wala ghor-e sorasori likhun, auto-save hobe. Style Library-te style thakle "Auto-fill" button-e consumption o yarn ashe.</p>':''}
+<div id="de_tbl"></div><p class="note" id="de_pg"></p>`;renderDataTable()};
+function tblD(h,rows,nc=[]){return `<div class="dw"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n ':''}${i<4?'f f'+(i+1):''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
 function setO(id,k,v){const o=S.orders.find(x=>x.id===id);if(!o)return;
- if(k==='ship'&&!v){alert('Ship date khali rakha jabe na');return rer()}
+ if(k==='ship'&&!v){alert('Ship date khali rakha jabe na');return renderDataTable()}
  if(NUMF.includes(k))v=v===''?'':(+v);
- o[k]=v;save('orders');rer()}
+ o[k]=v;save('orders');renderDataTable()}
 function setY(id,n,v){const o=S.orders.find(x=>x.id===id);if(!o)return;o['y'+n]=v;
  if(!v)o['p'+n]='';else if(!o['p'+n]&&!YN.some(m=>m!==n&&o['y'+m]))o['p'+n]=1;
- save('orders');rer()}
-function setP(id,n,v){const o=S.orders.find(x=>x.id===id);if(!o)return;o['p'+n]=v===''?'':(+v||0)/100;save('orders');rer()}
+ save('orders');renderDataTable()}
+function setP(id,n,v){const o=S.orders.find(x=>x.id===id);if(!o)return;o['p'+n]=v===''?'':(+v||0)/100;save('orders');renderDataTable()}
 function autoO(id){const o=S.orders.find(x=>x.id===id);if(!o)return;const ref=refFor(o);if(!ref)return;
- if(!o.cons)o.cons=ref.cons;if(!YN.some(n=>o['y'+n]))YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});if(!o.desc)o.desc=ref.desc;save('orders');rer()}
+ applySpecToOrder(o,ref);save('orders');renderDataTable()}
 function editO(id){EF.id=id;EF.prefill=null;show('form')}
-function delO(id){const b=$('#x'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.orders=S.orders.filter(o=>o.id!==id);save('orders');V.data()}
-function expOrders(){if(!window.XLSX){alert('Excel library load hoyni (internet check korun)');return}
+function delO(id){const b=$('#x'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.orders=S.orders.filter(o=>o.id!==id);save('orders');renderDataTable()}
+async function expOrders(){try{await loadX()}catch(e){alert(e.message);return}
 const L=window.DEL||orders();
 const h=['Style No','Description','Dept','PO','Pack Qty','Pcs per Pack','Order Placement Date','Ship Date','Actual Ship Date','Currency','FOB per Pack','Consumption kg/dz',...YN.flatMap(n=>['Yarn '+n,'Yarn '+n+' %'])];
 const r=L.map(o=>[o.style,o.desc,o.dept,o.po,o.pack,o.pcs,o.opd,o.ship,o.act,o.cur,o.fob,o.cons,...YN.flatMap(n=>[o['y'+n]||'',o['y'+n]&&o['p'+n]!==''?+(o['p'+n]*100).toFixed(2):''])]);
 dl([h,...r],'orders_'+today()+'.xlsx','Orders')}
+
 /* ---------- Entry Form ---------- */
 V.form=()=>{const o=EF.id?orders().find(x=>x.id===EF.id):null,pf=!o&&EF.prefill?EF.prefill:null,src=o||pf;
 const v=k=>src&&src[k]!=null?esc(src[k]):'',ys=['',...new Set([...S.set.yarns,...(src?YN.map(n=>src['y'+n]).filter(Boolean):[])])];
@@ -444,7 +457,7 @@ r.innerHTML=`<div class="grid"><div class="c"><h3>Order</h3><table>${kv([['Style
 <div class="c"><h3>Price &amp; value</h3><table>${kv([['Currency',o.cur],['FOB (per pack)',o.fob],['Total value',nf(o.val,2)]])}</table></div>
 <div class="c"><h3>Yarn summary</h3><table>${kv([['Consumption (kg/dz)',o.cons||'-'],['Total yarn (kg)',o.req?nf(o.req,1):'-'],['Breakdown',yy]])}</table></div></div>`}
 
-/* ---------- Yarn Booking: month-wise requirement by ship date OR order placement date ---------- */
+/* ---------- Yarn Booking ---------- */
 V.yb=()=>{const b=YB.basis,dk=o=>(b==='opd'?o.opd:o.ship)||'',A=orders(),bn=b==='opd'?'order placement date':'ship date',
  yl=['All',...[...new Set(A.map(o=>dk(o).slice(0,4)).filter(Boolean))].sort()],
  L=A.filter(o=>{const d=dk(o);if(YB.dept!=='All'&&o.dept!==YB.dept)return false;if(!d)return YB.yr==='All'&&!YB.from&&!YB.to;if(YB.yr!=='All'&&d.slice(0,4)!==YB.yr)return false;if(YB.from&&d<YB.from)return false;if(YB.to&&d>YB.to)return false;return true}),
@@ -457,7 +470,7 @@ V.yb=()=>{const b=YB.basis,dk=o=>(b==='opd'?o.opd:o.ship)||'',A=orders(),bn=b===
 const rows=keys.map(k=>{const x=inK(k),v=ys.map(y=>kg(x,y)),ny=x.filter(o=>!o.req).length;return `<tr><td>${lab(k)}</td><td class="n">${nf(x.length)}</td><td class="n">${ny?`<span class="neg">${nf(ny)}</span>`:'-'}</td>${v.map(z=>`<td class="n">${z?nf(z):'-'}</td>`).join('')}<td class="n"><b>${nf(v.reduce((a,c)=>a+c,0))}</b></td></tr>`});
 const tv=ys.map(y=>kg(L,y));rows.push(`<tr class="tot"><td>Total</td><td class="n">${nf(L.length)}</td><td class="n">${nf(L.filter(o=>!o.req).length)}</td>${tv.map(z=>`<td class="n">${nf(z)}</td>`).join('')}<td class="n">${nf(tv.reduce((a,c)=>a+c,0))}</td></tr>`);
 $('#main').innerHTML=`<div class="bar"><label>Filter by<select onchange="YB.basis=this.value;V.yb()"><option value="ship"${b==='ship'?' selected':''}>Ship date</option><option value="opd"${b==='opd'?' selected':''}>Order placement date</option></select></label><label>Year${sel('yy',yl,YB.yr,"YB.yr=this.value;V.yb()")}</label><label>Dept${sel('yd',['All',...S.set.depts],YB.dept,"YB.dept=this.value;V.yb()")}</label><label>From (${bn})<input type="date" value="${YB.from}" onchange="YB.from=this.value;V.yb()"></label><label>To (${bn})<input type="date" value="${YB.to}" onchange="YB.to=this.value;V.yb()"></label><button class="g" onclick="YB.from='';YB.to='';V.yb()">Clear dates</button></div>
-<p class="note">Month = ${bn} onujayi. Yarn kg = (Consumption / 12 x Total pcs) / yield x Yarn %. <span class="neg">"No yarn data"</span> = oi order-gulate consumption ba yarn nai, tai kg-te dhora hoyni (Data Entry-te orange row).${b==='opd'?' Order placement date nai emon order "No order placement date" row-e dekhabe.':''}</p>
+<p class="note">Month = ${bn} onujayi. Yarn kg = (Consumption / 12 x Total pcs) / yield x Yarn %.</p>
 <div class="c">${tbl(['Month','Orders','No yarn data',...ys.map(esc),'Total kg'],rows,Array.from({length:ys.length+3},(_,i)=>i+1))}</div>`};
 
 /* ---------- Yarn Purchase & Loan ---------- */
@@ -467,15 +480,15 @@ V.yp=()=>{const A=asof(),bc=v=>`<span class="${v<0?'neg':'pos'}">${nf(v)}</span>
 const P=S.pur.filter(p=>inR(eff(p))&&(YP.y==='All'||p.y===YP.y)),U=usedList().filter(u=>inR(u.d)&&(YP.y==='All'||u.y===YP.y));
 const mo={};P.forEach(p=>{const k=eff(p).slice(0,7),r=mo[k]||(mo[k]={i:0,o:0,u:0});if(SIGN[p.k]>0)r.i+=+p.qty||0;else r.o+=+p.qty||0});U.forEach(u=>{const k=u.d.slice(0,7),r=mo[k]||(mo[k]={i:0,o:0,u:0});r.u+=u.kg});
 let run=0;const led=Object.keys(mo).sort().map(k=>{const n=mo[k].i-mo[k].o-mo[k].u;run+=n;return `<tr><td>${k}</td><td class="n">${nf(mo[k].i)}</td><td class="n">${nf(mo[k].o)}</td><td class="n">${nf(mo[k].u)}</td><td class="n">${bc(n)}</td><td class="n">${bc(run)}</td></tr>`});
-const log=[...P].sort((a,b)=>eff(b).localeCompare(eff(a))).map(p=>`<tr><td>${p.d}</td><td>${p.ih||'<span class="note">= date</span>'}</td><td>${PKS[p.k]}</td><td>${esc(p.y)}</td><td>${esc(p.sup)}</td><td>${esc(p.ref)}</td><td class="n">${nf(p.qty,1)}</td><td>${isAdmin?`<button class="g" id="p${p.id}" onclick="delP('${p.id}')">Delete</button>`:''}</td></tr>`);
+const log=[...P].sort((a,b)=>eff(b).localeCompare(eff(a))).slice(0,200).map(p=>`<tr><td>${p.d}</td><td>${p.ih||'<span class="note">= date</span>'}</td><td>${PKS[p.k]}</td><td>${esc(p.y)}</td><td>${esc(p.sup)}</td><td>${esc(p.ref)}</td><td class="n">${nf(p.qty,1)}</td><td>${isAdmin?`<button class="g" id="p${p.id}" onclick="delP('${p.id}')">Delete</button>`:''}</td></tr>`);
 const lowN=SK.filter(r=>r.stock<LOWSTK).length,sm=k=>SK.reduce((s,r)=>s+r[k],0);
-const loanRows=LR.filter(r=>r.owe||r.recv||r.lin||r.lout).map((r,i)=>`<tr><td>${esc(r.sup)||'-'}</td><td>${esc(r.y)}</td><td class="n">${nf(r.lin,1)}</td><td class="n">${nf(r.rin,1)}</td><td class="n">${r.owe>0?`<span class="neg">${nf(r.owe,1)}</span>`:nf(r.owe,1)}</td><td class="n">${nf(r.lout,1)}</td><td class="n">${nf(r.rout,1)}</td><td class="n">${r.recv>0?`<span class="pos">${nf(r.recv,1)}</span>`:nf(r.recv,1)}</td><td>${isAdmin&&(r.owe>0||r.recv>0)?`<button class="g" onclick="fillLoan(${LR.indexOf(r)})">Porishod</button>`:''}</td></tr>`);
-$('#main').innerHTML=`${msgBox()}${isAdmin?`<div class="c" style="margin-bottom:12px"><h3>Add yarn entry (purchase / loan / porishod)</h3><div class="form"><label>Type<select id="pt">${Object.keys(PK).map(k=>`<option value="${k}">${PK[k]}</option>`).join('')}</select></label><label>Date (purchase / loan date)<input id="pd" type="date" value="${today()}"></label><label>In-house date<input id="pih" type="date"></label><label>Yarn count${sel('py',S.set.yarns,S.set.yarns[0],'')}</label><label>Supplier / Party<input id="ps"></label><label>Invoice / ref<input id="pr2"></label><label>Qty (kg)<input id="pk" type="number" step="any"></label></div><p class="note">In-house date = yarn factory-te dhukar date. Khali thakle upor-er date-i in-house dhora hobe; future date dile "In transit" hisebe thakbe, date ashle stock-e jog hobe. Loan o porishod-er khetre Party-r nam dite hobe.</p><p class="msg" id="pm"></p><button class="b" onclick="addP()">Add entry</button> <button class="g" onclick="$('#xp').click()">&#8679; Upload Excel</button><input id="xp" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impPur(this)"> <button class="g" onclick="tplPur()">Excel template</button></div>`:''}
+const loanRows=LR.filter(r=>r.owe||r.recv||r.lin||r.lout).map(r=>`<tr><td>${esc(r.sup)||'-'}</td><td>${esc(r.y)}</td><td class="n">${nf(r.lin,1)}</td><td class="n">${nf(r.rin,1)}</td><td class="n">${r.owe>0?`<span class="neg">${nf(r.owe,1)}</span>`:nf(r.owe,1)}</td><td class="n">${nf(r.lout,1)}</td><td class="n">${nf(r.rout,1)}</td><td class="n">${r.recv>0?`<span class="pos">${nf(r.recv,1)}</span>`:nf(r.recv,1)}</td><td>${isAdmin&&(r.owe>0||r.recv>0)?`<button class="g" onclick="fillLoan(${LR.indexOf(r)})">Porishod</button>`:''}</td></tr>`);
+$('#main').innerHTML=`${msgBox()}${isAdmin?`<div class="c" style="margin-bottom:12px"><h3>Add yarn entry (purchase / loan / porishod)</h3><div class="form"><label>Type<select id="pt">${Object.keys(PK).map(k=>`<option value="${k}">${PK[k]}</option>`).join('')}</select></label><label>Date (purchase / loan date)<input id="pd" type="date" value="${today()}"></label><label>In-house date<input id="pih" type="date"></label><label>Yarn count${sel('py',S.set.yarns,S.set.yarns[0],'')}</label><label>Supplier / Party<input id="ps"></label><label>Invoice / ref<input id="pr2"></label><label>Qty (kg)<input id="pk" type="number" step="any"></label></div><p class="msg" id="pm"></p><button class="b" onclick="addP()">Add entry</button> <button class="g" onclick="$('#xp').click()">&#8679; Upload Excel</button><input id="xp" type="file" accept=".xlsx,.xls,.csv" hidden onchange="impPur(this)"> <button class="g" onclick="tplPur()">Excel template</button></div>`:''}
 <div class="bar"><label>From (in-house date)<input type="date" value="${YP.from}" onchange="YP.from=this.value;V.yp()"></label><label>To<input type="date" value="${YP.to}" onchange="YP.to=this.value;V.yp()"></label><label>Yarn count${sel('yf',['All',...S.set.yarns],YP.y,"YP.y=this.value;V.yp()")}</label><label>Used yarn basis<select onchange="YP.basis=this.value;V.yp()"><option value="act"${YP.basis==='act'?' selected':''}>Shipped orders (actual ship date)</option><option value="asof"${YP.basis==='asof'?' selected':''}>Ship date up to as-of date</option><option value="all"${YP.basis==='all'?' selected':''}>All booked orders (ship date)</option></select></label><button class="g" onclick="expP()">Export CSV</button></div>
-<div class="kpis"><div class="k"><small>Stock now (kg)</small><b>${bc(sm('stock'))}</b><span>in-house + loan - used</span></div><div class="k"><small>Purchased in-house (kg)</small><b>${nf(sm('buy'))}</b></div><div class="k"><small>In transit (kg)</small><b>${nf(sm('intr'))}</b><span>in-house date ekhono ashe nai</span></div><div class="k"><small>Used yarn (kg)</small><b>${nf(sm('used'))}</b></div><div class="k ${lowN?'alert':''}"><small>Low stock (&lt; ${LOWSTK} kg)</small><b>${lowN}</b><span>yarn count</span></div></div>
-<div class="c" style="margin-bottom:12px"><h3>Yarn stock by count (as of ${A}) &mdash; ${LOWSTK} kg-er kom = red</h3>${tbl(['Yarn count','Purchased','Loan nilam','Loan dilam','Porishod dilam','Porishod peyechi','Used','Stock kg','In transit','Status'],SK.map(r=>`<tr class="${r.stock<LOWSTK?'low':''}"><td>${esc(r.y)}</td><td class="n">${nf(r.buy)}</td><td class="n">${nf(r.lin)}</td><td class="n">${nf(r.lout)}</td><td class="n">${nf(r.rin)}</td><td class="n">${nf(r.rout)}</td><td class="n">${nf(r.used)}</td><td class="n"><b>${nf(r.stock)}</b></td><td class="n">${r.intr?nf(r.intr):'-'}</td><td>${r.stock<LOWSTK?'&#9888; Low stock':'OK'}</td></tr>`),[1,2,3,4,5,6,7,8])}<p class="note">Stock = purchased (in-house) + loan nilam + porishod peyechi - loan dilam - porishod dilam - used yarn (${BL[YP.basis]}).</p></div>
+<div class="kpis"><div class="k"><small>Stock now (kg)</small><b>${bc(sm('stock'))}</b><span>in-house + loan - used</span></div><div class="k"><small>Purchased in-house (kg)</small><b>${nf(sm('buy'))}</b></div><div class="k"><small>In transit (kg)</small><b>${nf(sm('intr'))}</b></div><div class="k"><small>Used yarn (kg)</small><b>${nf(sm('used'))}</b></div><div class="k ${lowN?'alert':''}"><small>Low stock (&lt; ${LOWSTK} kg)</small><b>${lowN}</b></div></div>
+<div class="c" style="margin-bottom:12px"><h3>Yarn stock by count (as of ${A})</h3>${tbl(['Yarn count','Purchased','Loan nilam','Loan dilam','Porishod dilam','Porishod peyechi','Used','Stock kg','In transit','Status'],SK.map(r=>`<tr class="${r.stock<LOWSTK?'low':''}"><td>${esc(r.y)}</td><td class="n">${nf(r.buy)}</td><td class="n">${nf(r.lin)}</td><td class="n">${nf(r.lout)}</td><td class="n">${nf(r.rin)}</td><td class="n">${nf(r.rout)}</td><td class="n">${nf(r.used)}</td><td class="n"><b>${nf(r.stock)}</b></td><td class="n">${r.intr?nf(r.intr):'-'}</td><td>${r.stock<LOWSTK?'&#9888; Low stock':'OK'}</td></tr>`),[1,2,3,4,5,6,7,8])}</div>
 <div class="c" style="margin-bottom:12px"><h3>Yarn loan position (party-wise)</h3>${loanRows.length?tbl(['Party','Yarn count','Loan nilam','Porishod dilam','Ami dibo (baki)','Loan dilam','Porishod peyechi','Pabo (baki)',''],loanRows,[2,3,4,5,6,7]):'<p class="note">Ekhono kono loan entry nai.</p>'}</div>
-<div class="grid"><div class="c"><h3>Monthly ledger (running balance)</h3>${tbl(['Month','In','Out (loan/porishod)','Used','Net','Balance'],led,[1,2,3,4,5])}</div><div class="c"><h3>Yarn entry log</h3>${tbl(['Date','In-house','Type','Yarn count','Party','Ref','Qty kg',''],log,[6])}</div></div>`};
+<div class="grid"><div class="c"><h3>Monthly ledger (running balance)</h3>${tbl(['Month','In','Out (loan/porishod)','Used','Net','Balance'],led,[1,2,3,4,5])}</div><div class="c"><h3>Yarn entry log (latest 200)</h3>${tbl(['Date','In-house','Type','Yarn count','Party','Ref','Qty kg',''],log,[6])}</div></div>`};
 function fillLoan(i){const r=LR[i];if(!r)return;const t=r.owe>0?'rin':'rout',q=r.owe>0?r.owe:r.recv;$('#pt').value=t;$('#ps').value=r.sup;setSel($('#py'),r.y);$('#pk').value=+q.toFixed(2);$('#pd').value=today();$('#pih').value='';$('#pt').scrollIntoView({behavior:'smooth',block:'center'});$('#pm').innerHTML='<span class="note">Porishod-er quantity thik kore "Add entry" chapun.</span>'}
 function addP(){const q=+$('#pk').value,d=$('#pd').value,k=$('#pt').value,y=$('#py').value,sup=$('#ps').value.trim(),ih=$('#pih').value,m=$('#pm');
  if(!d||!(q>0)){m.innerHTML='<span class="neg">Enter a date and a quantity</span>';return}
@@ -498,27 +511,27 @@ YN.forEach(n=>{OA['y'+n]=['yarn'+n,'yarncount'+n,'y'+n,'count'+n];OA['p'+n]=['ya
 const PA={d:['date','purchasedate','invoicedate','receivedate'],ih:['inhousedate','inhouse','receiveddate','receivedate2'],t:['type','entrytype'],y:['yarncount','yarn','count','yarnname'],sup:['supplier','suppliername','party','vendor','partyname'],ref:['invoiceref','invoice','ref','invoiceno','refno','reference','lcno'],qty:['qtykg','qty','quantity','quantitykg','kg','weightkg','weight']};
 const TMAP={purchase:'buy',buy:'buy',loannilam:'lin',borrowed:'lin',loandilam:'lout',lent:'lout',porishoddilam:'rin',repaid:'rin',porishodpeyechi:'rout',receivedback:'rout'};
 function mapH(keys,A){const m={},nk=keys.map(k=>[k,nh(k)]);for(const f in A){const hit=nk.find(([k,n])=>A[f].includes(n));if(hit)m[f]=hit[0]}return m}
-function readXlsx(file){return new Promise((res,rej)=>{if(!window.XLSX)return rej(new Error('Excel library load hoyni (internet check korun)'));const fr=new FileReader();
+async function readXlsx(file){await loadX();return new Promise((res,rej)=>{const fr=new FileReader();
  fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:'array'});res(wb.SheetNames.map(n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:'',raw:true})))}catch(e){rej(e)}};
  fr.onerror=()=>rej(fr.error);fr.readAsArrayBuffer(file)})}
 function canonList(list,v){const t=String(v==null?'':v).trim();if(!t)return '';const f=list.find(x=>x.toLowerCase()===t.toLowerCase());if(f)return f;list.push(t);return t}
 const msgBox=()=>IMSG?`<div class="c" style="margin-bottom:12px">${IMSG}<p style="margin:8px 0 0"><button class="g" onclick="IMSG='';show(tab)">Close</button></p></div>`:'';
 function banner(){if(!isAdmin||!remoteReady||S.orders.length||S.pur.length||tab==='set'||tab==='styles')return;
  $('#main').insertAdjacentHTML('afterbegin',`<div class="c" style="margin-bottom:12px"><b>Google Sheet-e ekhono kono data nai.</b> Data Entry theke Excel upload korun.</div>`)}
-function dl(rows,name,sheet){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),sheet);XLSX.writeFile(wb,name)}
+async function dl(rows,name,sheet){try{await loadX()}catch(e){alert(e.message);return}const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),sheet);XLSX.writeFile(wb,name)}
 function tplOrders(){const h=['Style No','Description','Dept','PO','Pack Qty','Pcs per Pack','Order Placement Date','Ship Date','Actual Ship Date','Currency','FOB per Pack','Consumption kg/dz',...YN.flatMap(n=>['Yarn '+n,'Yarn '+n+' %'])];
  dl([h,['22013782','SAMPLE TEE','MAIN','PO12345',2000,3,'2026-01-05','2026-02-21','','USD',6.9,2.7,'28/s Cotton',100,...Array((YN.length-1)*2).fill('')]],'orders_template.xlsx','Orders')}
 function tplPur(){dl([['Date','In-house Date','Type','Yarn Count','Supplier / Party','Invoice / Ref','Qty (kg)'],['2026-01-10','2026-01-15','Purchase','28/s Cotton','ABC Spinning','INV-001',1500],['2026-01-12','2026-01-12','Loan nilam','28/s Cotton','XYZ Mills','',500]],'yarn_purchase_template.xlsx','YarnPurchase')}
 async function impOrders(inp){const f=inp.files[0];inp.value='';if(!f)return;
  try{const sheets=await readXlsx(f);let rows=null,m=null;
   for(const s of sheets){if(!s.length)continue;const mm=mapH(Object.keys(s[0]),OA);if(mm.po){rows=s;m=mm;break}}
-  if(!rows){IMSG='<span class="neg">PO column pawa jayni. "Excel template" download kore oi header-e upload korun.</span>';V.data();return}
+  if(!rows){IMSG='<span class="neg">PO column pawa jayni.</span>';V.data();return}
   const rep={add:0,upd:0,fill:0,err:[]},y0=S.set.yarns.length,d0=S.set.depts.length;
   rows.forEach((r,i)=>{const line=i+2,get=k=>m[k]===undefined?'':r[m[k]],bad=t=>rep.err.push('Row '+line+': '+t);
    if(Object.values(r).every(v=>String(v).trim()===''))return;
    const po=String(get('po')).trim();if(!po){bad('PO nai');return}
    let ok=true;const o={po,style:String(get('style')).trim(),desc:String(get('desc')).trim(),dept:canonList(S.set.depts,get('dept')),cur:String(get('cur')).trim().toUpperCase()};
-   ['opd','ship','act'].forEach(k=>{const v=get(k),d=pd(v);if(String(v).trim()!==''&&d===null){bad(k+' date bujha jayni ('+v+')');ok=false}o[k]=d||''});
+   ['opd','ship','act'].forEach(k=>{const v=get(k),d=pd(v);if(String(v).trim()!==''&&d===null){bad(k+' date bujha jayni');ok=false}o[k]=d||''});
    ['pack','pcs','fob','cons'].forEach(k=>{const v=num(get(k));if(v!==v){bad(k+' number noy');ok=false}o[k]=v});
    if(o.cur&&!['USD','EUR'].includes(o.cur)){bad('Currency USD/EUR hobe');ok=false}
    const ps={};YN.forEach(n=>{o['y'+n]=canonList(S.set.yarns,get('y'+n));const p=num(get('p'+n));if(p!==p){bad('Yarn '+n+' % number noy');ok=false}ps[n]=p});
@@ -537,32 +550,29 @@ async function impOrders(inp){const f=inp.files[0];inp.value='';if(!f)return;
      if(T.cons===''||T.cons==null){T.cons=ref.cons;filled=true}
      if(!T.desc)T.desc=ref.desc}}
    const t=YN.reduce((s,n)=>s+(+T['p'+n]||0),0);
-   if(T.cons&&Math.abs(t-1)>1e-3){bad('Yarn % total 100 noy ('+(+(t*100).toFixed(2))+')');return}
+   if(T.cons&&Math.abs(t-1)>1e-3){bad('Yarn % total 100 noy');return}
    if(!T.ship){bad('Ship date nai');return}
    if(filled)rep.fill++;
    if(ex){S.orders=S.orders.map(x=>x.id===ex.id?T:x);rep.upd++}else{S.orders.push(T);rep.add++}});
   if(rep.add||rep.upd){save('orders');if(S.set.yarns.length!==y0||S.set.depts.length!==d0)save('set')}
   IMSG=`<b>Excel import: ${rep.add} notun order, ${rep.upd} update, ${rep.fill} order-e style mile yarn auto-calculation hoyeche.</b>`
-   +(rep.err.length?`<br><span class="neg">${rep.err.length} row skip hoyeche:</span><br>${rep.err.slice(0,15).map(esc).join('<br>')}${rep.err.length>15?'<br>...':''}`:'')
-   +(S.set.yarns.length>y0?'<br>Notun yarn count Settings list-e add hoyeche.':'')+(S.set.depts.length>d0?'<br>Notun dept Settings list-e add hoyeche.':'');
+   +(rep.err.length?`<br><span class="neg">${rep.err.length} row skip hoyeche:</span><br>${rep.err.slice(0,15).map(esc).join('<br>')}`:'');
   V.data()}catch(e){IMSG='<span class="neg">Import failed: '+esc(e.message)+'</span>';V.data()}}
 async function impPur(inp){const f=inp.files[0];inp.value='';if(!f)return;
  try{const sheets=await readXlsx(f);let rows=null,m=null;
   for(const s of sheets){if(!s.length)continue;const mm=mapH(Object.keys(s[0]),PA);if(mm.qty&&mm.y){rows=s;m=mm;break}}
-  if(!rows){IMSG='<span class="neg">Date / Yarn Count / Qty column pawa jayni. "Excel template" download kore oi header-e upload korun.</span>';V.yp();return}
+  if(!rows){IMSG='<span class="neg">Date / Yarn Count / Qty column pawa jayni.</span>';V.yp();return}
   const rep={add:0,dup:0,err:[]},y0=S.set.yarns.length;
   rows.forEach((r,i)=>{const line=i+2,get=k=>m[k]===undefined?'':r[m[k]],bad=t=>rep.err.push('Row '+line+': '+t);
    if(Object.values(r).every(v=>String(v).trim()===''))return;
    const d=pd(get('d')),ih=pd(get('ih')),q=num(get('qty')),y=canonList(S.set.yarns,get('y')),tt=nh(get('t')),k=tt?TMAP[tt]:'buy';
-   if(!d){bad('Date nai/bujha jayni');return}if(ih===null){bad('In-house date bujha jayni');return}if(!y){bad('Yarn count nai');return}if(!(q>0)){bad('Qty positive number hobe');return}if(!k){bad('Type bujha jayni (Purchase / Loan nilam / Loan dilam / Porishod dilam / Porishod peyechi)');return}
+   if(!d){bad('Date nai');return}if(ih===null){bad('In-house date bujha jayni');return}if(!y){bad('Yarn count nai');return}if(!(q>0)){bad('Qty positive hobe');return}if(!k){bad('Type bujha jayni');return}
    const p={id:'p'+Date.now().toString(36)+i,d,ih:ih||'',y,sup:String(get('sup')).trim(),ref:String(get('ref')).trim(),qty:q,k};
-   if(k!=='buy'&&!p.sup){bad('Loan/porishod-e party nam lagbe');return}
+   if(k!=='buy'&&!p.sup){bad('Party nam lagbe');return}
    if(S.pur.some(x=>x.d===p.d&&x.ih===p.ih&&x.k===p.k&&x.y===p.y&&x.sup===p.sup&&String(x.ref)===p.ref&&+x.qty===p.qty)){rep.dup++;return}
    S.pur.push(p);rep.add++});
   if(rep.add){save('pur');if(S.set.yarns.length!==y0)save('set')}
-  IMSG=`<b>Yarn import: ${rep.add} row add hoyeche${rep.dup?', '+rep.dup+' ta age theke chhilo (skip)':''}.</b>`
-   +(rep.err.length?`<br><span class="neg">${rep.err.length} row skip hoyeche:</span><br>${rep.err.slice(0,15).map(esc).join('<br>')}${rep.err.length>15?'<br>...':''}`:'')
-   +(S.set.yarns.length>y0?'<br>Notun yarn count Settings list-e add hoyeche.':'');
+  IMSG=`<b>Yarn import: ${rep.add} row add hoyeche${rep.dup?', '+rep.dup+' ta skip':''}.</b>`;
   V.yp()}catch(e){IMSG='<span class="neg">Import failed: '+esc(e.message)+'</span>';V.yp()}}
 
 /* ---------- Style match -> auto yarn calculation (entry form) ---------- */
@@ -573,10 +583,10 @@ function autoStyle(force){const st=$('#f_style').value.trim(),m=$('#stmsg');if(!
  const empty=!$('#f_cons').value&&YN.every(n=>!$('#f_y'+n).value);
  if(empty||force===true){$('#f_cons').value=ref.cons;YN.forEach(n=>{setSel($('#f_y'+n),ref['y'+n]||'');$('#f_p'+n).value=ref['p'+n]?+(ref['p'+n]*100).toFixed(2):''});
   if(!$('#f_desc').value)$('#f_desc').value=ref.desc||'';
-  m.innerHTML=`<span class="pos">&#10003; Style mile geche (${esc(ref._src)}): consumption o yarn auto-fill hoyeche, yarn calculation niche dekhaccche.</span>`;calcP()}
+  m.innerHTML=`<span class="pos">&#10003; Style mile geche (${esc(ref._src)}): consumption o yarn auto-fill hoyeche.</span>`;calcP()}
  else m.innerHTML=`Style mile geche (${esc(ref._src)}) &mdash; <button class="g" onclick="autoStyle(true)">Oi style-er yarn data bosan</button>`}
 
-/* ---------- Migration from the old storage ---------- */
+/* ---------- Migration ---------- */
 async function migrate(){if(!isAdmin)return;
  if((S.orders.length||S.pur.length)&&!confirm('Google Sheet-e age theke data ache. Purano data diye overwrite korben?'))return;
  try{const{data,error}=await DB.from('dashboard_state').select('data').eq('id','main').maybeSingle();if(error)throw error;
@@ -585,7 +595,7 @@ async function migrate(){if(!isAdmin)return;
   S.orders=Lst.map(o=>Object.assign({opd:'',y5:'',p5:'',y6:'',p6:'',y7:'',p7:'',y8:'',p8:''},o));S.pur=(old.pur||[]).map(p=>Object.assign({k:'buy',ih:''},p));if(old.set)S.set=Object.assign({},S.set,old.set);
   save('orders','pur','set');alert(S.orders.length+' order ar '+S.pur.length+' yarn purchase Google Sheet-e pathano hocche.');show(tab)}
  catch(e){alert('Migrate hoyni: '+e.message)}}
-function storageCard(){return `<div class="c" style="margin-top:12px"><h3>Data storage</h3><p class="note">Sob data (orders, yarn purchase / loan, settings) shudhu Google Sheet-er 3-ta tab-e save hoy: <b>Dashboard_Orders</b>, <b>Dashboard_YarnPurchase</b>, <b>Dashboard_Settings</b>. Onno kothao save hoy na.</p><div class="row"><button class="g" onclick="reloadSheet()">Reload from Google Sheet</button><button class="g" onclick="migrate()">Purano data &rarr; Google Sheet</button></div></div>`}
+function storageCard(){return `<div class="c" style="margin-top:12px"><h3>Data storage</h3><p class="note">Sob data Google Sheet-e save hoy: <b>Dashboard_Orders</b>, <b>Dashboard_YarnPurchase</b>, <b>Dashboard_Settings</b>.</p><div class="row"><button class="g" onclick="reloadSheet()">Reload from Google Sheet</button><button class="g" onclick="migrate()">Purano data &rarr; Google Sheet</button></div></div>`}
 
-(async()=>{try{DB=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);const{data,error}=await DB.auth.getSession();if(error)throw error;if(data.session){await startApp(data.session)}else{loginView()}DB.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session&&!currentUser){setTimeout(()=>startApp(session),0)}else if(event==='SIGNED_OUT'){currentUser=null;isAdmin=false;remoteReady=false;loginView('')}});setInterval(pollSheet,45000)}catch(e){loginView(e.message)}})();
+(async()=>{try{DB=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);const{data,error}=await DB.auth.getSession();if(error)throw error;if(data.session){await startApp(data.session)}else{loginView()}DB.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session&&!currentUser){setTimeout(()=>startApp(session),0)}else if(event==='SIGNED_OUT'){currentUser=null;isAdmin=false;remoteReady=false;loginView('')}});setInterval(pollSheet,120000)}catch(e){loginView(e.message)}})();
 </script></body></html>
