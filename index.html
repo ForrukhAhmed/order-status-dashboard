@@ -83,7 +83,7 @@ const nf=(v,d=0)=>(+v||0).toLocaleString('en-US',{minimumFractionDigits:d,maximu
 const today=()=>new Date().toISOString().slice(0,10);
 const DEFSET={eur:1.1,yld:0.88,thr:1,asof:'',yarns:['20/s Cotton','24/s Cotton','26/s Cotton','28/s Cotton','30/s Cotton','34/s Cotton','10/s CVC','16/s CVC','75D','20/s Cotton Slub','20/s long Cotton Slub'],depts:['MAIN','NOOS','JUNIOR','LIC']};
 let S={orders:[],pur:[],styles:[],set:JSON.parse(JSON.stringify(DEFSET))};
-let DB=null,saveT,tab='dash',CH={},currentUser=null,isAdmin=false,remoteReady=false,saving=false,lastHash='',IMSG='';
+let DB=null,saveT,tab='dash',CH={},currentUser=null,isAdmin=false,remoteReady=false,saving=false,lastHash='',IMSG='',PENDING_TARGET_STYLE='';
 const PEND=new Set();
 /* ====== Google Sheet storage: paste your Apps Script Web App URL here ====== */
 const GS_URL='https://script.google.com/macros/s/AKfycbxvZRPlUfhwD33-M_QB3UjaNdvQk-Iq8041VFlIE5Z9AjLE3Xr_1SZONwj9tW1aoTb0/exec';
@@ -170,25 +170,42 @@ const yrs=()=>['All',...[...new Set(orders().map(o=>o.yr).filter(Boolean))].sort
 const tag=s=>`<span class="tag ${s.replace(' ','')}">${s}</span>`;
 function tbl(h,rows,nc=[]){return `<div class="w"><table><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n':''}">${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`}
 
-/* ---------- Style Library lookup (Style -> Consumption + Yarn %) ---------- */
+/* ---------- Style Library lookup & Unique Missing Styles (Style -> Consumption + Yarn %) ---------- */
 function findStyleSpec(styleNo,excludeId=''){const s=String(styleNo||'').trim().toLowerCase();if(!s)return null;
  const lib=[...(S.styles||[])].reverse().find(x=>String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
  if(lib)return Object.assign({},lib,{_src:'Style Library'});
  const ord=[...S.orders].reverse().find(x=>x.id!==excludeId&&String(x.style||'').trim().toLowerCase()===s&&x.cons&&YN.some(n=>x['y'+n]));
  return ord?Object.assign({},ord,{_src:'PO '+ord.po}):null}
+function applySpecToOrder(o,ref){let chg=false;
+ if(!o.cons&&ref.cons){o.cons=+ref.cons;chg=true}
+ if(!YN.some(n=>o['y'+n])&&YN.some(n=>ref['y'+n])){YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});chg=true}
+ if(!o.desc&&ref.desc){o.desc=ref.desc;chg=true}
+ return chg}
 function syncStyleToLibrary(o){if(!o||!o.style||!o.cons||!YN.some(n=>o['y'+n]))return false;
  const t=YN.reduce((s,n)=>s+(+o['p'+n]||0),0);if(Math.abs(t-1)>1e-4)return false;
  const key=String(o.style).trim().toLowerCase(),ex=(S.styles||[]).find(x=>String(x.style||'').trim().toLowerCase()===key);
  const rec={id:ex?ex.id:'st_'+Date.now().toString(36),style:String(o.style).trim(),desc:o.desc||(ex?ex.desc:''),cons:+o.cons};
  YN.forEach(n=>{rec['y'+n]=o['y'+n]||'';rec['p'+n]=o['y'+n]?(+o['p'+n]||0):''});
- if(ex)S.styles=S.styles.map(x=>x.id===ex.id?rec:x);else S.styles.push(rec);return true}
+ if(ex)S.styles=S.styles.map(x=>x.id===ex.id?rec:x);else S.styles.push(rec);
+ /* Auto-apply saved style spec to any existing orders of this style that are missing cons / yarn */
+ let autoHit=0;
+ S.orders.forEach(ord=>{if(String(ord.style||'').trim().toLowerCase()===key&&applySpecToOrder(ord,rec))autoHit++});
+ return {saved:true,autoHit}}
+/* Unique styles from orders that are missing Consumption, Yarn, or Yarn % (grouped by Style No.) */
+function missingStyleGroups(){const map=new Map();
+ orders().forEach(o=>{const st=String(o.style||'').trim();if(!st)return;
+  const need=[];if(!o.cons)need.push('Consumption');if(!YN.some(n=>o['y'+n]))need.push('Yarn');else if(o.miss.includes('Yarn %'))need.push('Yarn %');
+  if(!need.length)return;
+  const k=st.toLowerCase();
+  if(!map.has(k))map.set(k,{style:st,desc:o.desc||'',poCount:0,pos:[],missing:new Set()});
+  const g=map.get(k);g.poCount++;if(o.po)g.pos.push(o.po);if(!g.desc&&o.desc)g.desc=o.desc;
+  need.forEach(x=>g.missing.add(x))});
+ return [...map.values()].map(g=>({style:g.style,desc:g.desc,poCount:g.poCount,pos:g.pos,missing:[...g.missing]})).sort((a,b)=>b.poCount-a.poCount||a.style.localeCompare(b.style))}
 /* Match cost-sheet short count (e.g. "20/s", "75D/36F", "70/D") to Settings yarn list (e.g. "20/s Cotton", "75D") */
 function matchSettingYarn(raw,fabHint=''){
  const t=String(raw||'').trim();if(!t)return '';
  const list=S.set.yarns||[],tl=t.toLowerCase(),hint=String(fabHint||'').toLowerCase();
- /* 1. Exact case-insensitive match */
  const ex=list.find(x=>x.toLowerCase()===tl);if(ex)return ex;
- /* 2. Denier match: e.g. "75D/36F" -> "75D", "70/D" -> "70D" */
  const dm=tl.match(/^(\d+)\s*\/?\s*d\b/);
  if(dm){
   const dBase=dm[1]+'d';
@@ -197,7 +214,6 @@ function matchSettingYarn(raw,fabHint=''){
   const normD=t.replace(/^(\d+)\s*\/\s*D$/i,'$1D');
   return canonList(list,normD);
  }
- /* 3. Count prefix match: e.g. "20/s" -> "20/s Cotton" or "16/s" -> "16/s CVC" */
  const cm=tl.match(/^(\d+)\s*\/?\s*s\b/);
  if(cm){
   const prefix=cm[1]+'/s';
@@ -255,16 +271,22 @@ const rows=dp.map(d=>{const x=D.filter(o=>o.dept===d),s=x.filter(o=>o.act);retur
 const s2=D.filter(o=>o.act);rows.push(`<tr class="tot"><td>Total (all depts)</td><td class="n">${nf(D.length)}</td><td class="n">${nf(sum(D,'tp'))}</td><td class="n">${nf(sum(D,'usd'))}</td><td class="n">${s2.length?Math.round(s2.filter(o=>o.st==='On Time').length/s2.length*100)+'%':'-'}</td></tr>`);
 $('#dt').innerHTML=tbl(['Dept','Orders','Total pcs','Value (USD eq.)','On-time %'],rows,[1,2,3,4])};
 
-/* ---------- Style Library (new style consumption & yarn % -> integrates with orders) ---------- */
+/* ---------- Style Library (missing unique styles + upload + saved styles) ---------- */
+function triggerMissingUpload(styleNo){PENDING_TARGET_STYLE=styleNo||'';$('#xcs').click()}
 V.styles=()=>{const ed=ST.editId?(S.styles||[]).find(x=>x.id===ST.editId):null;
 const ys=['',...new Set([...S.set.yarns,...(ed?YN.map(n=>ed['y'+n]).filter(Boolean):[])])];
 const q=ST.q.trim().toLowerCase();
+const missAll=missingStyleGroups();
+const missVis=missAll.filter(g=>!q||[g.style,g.desc,g.missing.join(' '),g.pos.join(' ')].join(' ').toLowerCase().includes(q));
+const missRows=missVis.map((g,idx)=>`<tr class="inc"><td><b>${esc(g.style)}</b></td><td>${esc(g.desc||'-')}</td><td class="n">${nf(g.poCount)}</td><td><span class="neg">${esc(g.missing.join(', '))}</span></td><td><button class="g" id="mu_${idx}" onclick="triggerMissingUpload(this.dataset.st)" data-st="${esc(g.style)}">&#8679; Upload Cost Sheet</button></td></tr>`);
 const list=(S.styles||[]).filter(x=>!q||[x.style,x.desc,...YN.map(n=>x['y'+n]||'')].join(' ').toLowerCase().includes(q));
 const rows=list.map(x=>{const t=YN.reduce((s,n)=>s+(+x['p'+n]||0),0);
  const yb=YN.filter(n=>x['y'+n]).map(n=>`${esc(x['y'+n])} (${+(+x['p'+n]*100).toFixed(2)}%)`).join(', ')||'-';
  const usedOrd=S.orders.filter(o=>String(o.style||'').trim().toLowerCase()===String(x.style||'').trim().toLowerCase()).length;
  return `<tr><td><b>${esc(x.style)}</b></td><td>${esc(x.desc||'-')}</td><td class="n">${nf(+x.cons||0,3)}</td><td>${yb}</td><td class="n">${Math.abs(t-1)<1e-3?'<span class="pos">100%</span>':'<span class="neg">'+(+(t*100).toFixed(2))+'%</span>'}</td><td class="n">${nf(usedOrd)}</td><td><button class="g" onclick="useStyleInOrder('${x.id}')">+ New Order</button> <button class="g" onclick="editStyleSpec('${x.id}')">Edit</button> <button class="g" id="stx${x.id}" onclick="delStyleSpec('${x.id}')">Delete</button></td></tr>`});
-$('#main').innerHTML=`${msgBox()}<div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">${ed?'Edit style consumption & yarn %':'Add new style consumption & yarn %'}</h3><div><button class="g" onclick="$('#xcs').click()">&#8679; Upload Cost Sheet (.xlsx)</button><input id="xcs" type="file" accept=".xlsx,.xls" hidden onchange="impCostSheetCons(this)"></div></div>
+$('#main').innerHTML=`${msgBox()}<div class="bar"><label>Search style / yarn / missing<input id="st_q" value="${esc(ST.q)}" oninput="ST.q=this.value;V.styles();$('#st_q').focus();$('#st_q').setSelectionRange(99,99)"></label><span class="note">Missing unique styles: <b class="neg">${nf(missAll.length)}</b> &nbsp;|&nbsp; Saved styles: <b>${nf((S.styles||[]).length)}</b></span></div>
+<div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h3 style="margin:0">Styles missing consumption / yarn % (${nf(missVis.length)} unique style${missVis.length===1?'':'s'})</h3><span class="note">Same style-er onek PO thakleo ekta kore row dekhano hoyeche. Pashe upload dile cost sheet theke data auto-bosbe.</span></div>${missVis.length?tbl(['Style no.','Description','Missing POs','Missing info','Cost sheet'],missRows,[2]):'<p class="pos">&#10003; Order-e kono style-er consumption ba yarn % missing nei.</p>'}</div>
+<div class="c" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">${ed?'Edit style consumption & yarn %':'Add / upload style consumption & yarn %'}</h3><div><button class="g" onclick="PENDING_TARGET_STYLE='';$('#xcs').click()">&#8679; Upload Cost Sheet (.xlsx)</button><input id="xcs" type="file" accept=".xlsx,.xls" hidden onchange="impCostSheetCons(this)"></div></div>
 <div class="form">
 <label>Style no.<input id="st_style" type="text" value="${ed?esc(ed.style):''}" placeholder="e.g. 22039020"></label>
 <label>Description<input id="st_desc" type="text" value="${ed?esc(ed.desc):''}" placeholder="e.g. ONSTYSON OVZ LS CREW SWEAT LB"></label>
@@ -275,12 +297,11 @@ $('#main').innerHTML=`${msgBox()}<div class="c" style="margin-bottom:12px"><div 
 <p class="msg" id="st_fmsg"></p>
 <button class="b" onclick="saveStyleSpec()">${ed?'Update style':'Save to Style Library'}</button> ${ed?'<button class="g" onclick="ST.editId=null;V.styles()">Cancel edit</button>':''} <button class="g" onclick="syncMissingOrdersFromStyles()">Apply to existing orders (missing yarn/cons)</button>
 </div>
-<div class="bar"><label>Search style / yarn<input id="st_q" value="${esc(ST.q)}" oninput="ST.q=this.value;V.styles();$('#st_q').focus();$('#st_q').setSelectionRange(99,99)"></label><span class="note">Saved styles: <b>${nf((S.styles||[]).length)}</b> &mdash; Cost sheet upload korle Style, Col H consumption, ar Settings-er yarn count match kore % auto-fill hobe.</span></div>
-<div class="c"><h3>Saved styles</h3>${list.length?tbl(['Style no.','Description','Cons. kg/dz','Yarn & %','Total %','Matched POs','Actions'],rows,[2,4,5]):'<p class="note">Ekhono kono style save kora hoyni. Cost sheet upload korun ba uporer form theke notun style add korun.</p>'}</div>`;calcStyleP()};
+<div class="c"><h3>Saved styles</h3>${list.length?tbl(['Style no.','Description','Cons. kg/dz','Yarn & %','Total %','Matched POs','Actions'],rows,[2,4,5]):'<p class="note">Ekhono kono style save kora hoyni. Uporer missing style-er pashe upload korun ba form theke add korun.</p>'}</div>`;calcStyleP()};
 function calcStyleP(){const t=YN.reduce((s,n)=>s+(+$('#st_p'+n).value||0),0),c=+$('#st_cons').value||0,m=$('#st_fmsg');if(!m)return;
  let h=`Total % : <b>${+t.toFixed(2)}</b> ${Math.abs(t-100)<.05?'<span class="pos">OK</span>':'<span class="neg">must be 100%</span>'}`;
  if(c)h+=` &nbsp;|&nbsp; Cons (Col H): <b>${nf(c,3)} kg/dz</b>`;m.innerHTML=h}
-async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';if(!f)return;
+async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';const targetStyle=PENDING_TARGET_STYLE;PENDING_TARGET_STYLE='';if(!f)return;
  try{if(!window.XLSX)throw new Error('Excel library load hoyni (internet check korun)');
   const buf=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>rej(fr.error);fr.readAsArrayBuffer(f)});
   const wb=XLSX.read(new Uint8Array(buf),{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
@@ -296,7 +317,8 @@ async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';if(!f)ret
    if(fm&&typeof hVal==='number'&&!isNaN(hVal)&&hVal>0){
     const fk=fm[1].toUpperCase();fabCons[fk]=(fabCons[fk]||0)+hVal;fabDesc[fk]=aVal;parts.push(`Fab ${fk}: ${+hVal.toFixed(4)}`)}}
   const consH=Object.values(fabCons).reduce((s,v)=>s+v,0);
-  if(!styleNo)styleNo=f.name.replace(/[-_].*$/,'').trim();
+  if(targetStyle)styleNo=targetStyle;
+  else if(!styleNo)styleNo=f.name.replace(/[-_].*$/,'').trim();
   if(!(consH>0))throw new Error('Col H-e kono fabric consumption (Fab A/B/C) pawa jayni');
   /* 2. Extract Yarn Count (Col C) & % (Col E), map to Settings yarn list, and weight by each fabric's Col H consumption */
   let curFab=null,yarnKg={},y0=S.set.yarns.length;
@@ -325,7 +347,7 @@ async function impCostSheetCons(inp){const f=inp.files[0];inp.value='';if(!f)ret
    $('#st_p'+n).value=item?+item.pct.toFixed(2):''});
   calcStyleP();
   const extra=yList.length>YN.length?` <span class="neg">(Note: ${yList.length} ta yarn ache, prothom ${YN.length} ta bosano hoyeche)</span>`:'';
-  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Cost sheet (${esc(wb.SheetNames[0])}) theke Col H consumption = <b>${nf(consH,4)} kg/dz</b> (${esc(parts.join(' + '))}) ar Settings yarn list onujayi <b>${yList.length} ta yarn count &amp; %</b> bosano hoyeche. Check kore "Save to Style Library" chapun.</span>${extra}`}
+  $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Style <b>${esc(styleNo)}</b>-er jonno cost sheet (${esc(wb.SheetNames[0])}) theke Col H consumption = <b>${nf(consH,4)} kg/dz</b> (${esc(parts.join(' + '))}) ar Settings yarn list onujayi <b>${yList.length} ta yarn count &amp; %</b> bosano hoyeche. "Save to Style Library" chaplei style o sob missing PO-te boshe jabe.</span>${extra}`}
  catch(e){IMSG='<span class="neg">Cost sheet read failed: '+esc(e.message)+'</span>';V.styles()}}
 function saveStyleSpec(){const style=$('#st_style').value.trim(),desc=$('#st_desc').value.trim(),cons=+$('#st_cons').value||0,m=$('#st_fmsg');
  const rec={id:ST.editId||('st_'+Date.now().toString(36)),style,desc,cons:cons||''};
@@ -338,17 +360,18 @@ function saveStyleSpec(){const style=$('#st_style').value.trim(),desc=$('#st_des
  const dup=(S.styles||[]).find(x=>x.id!==rec.id&&String(x.style||'').trim().toLowerCase()===style.toLowerCase());
  if(dup){m.innerHTML='<span class="neg">This Style no. already exists in Style Library</span>';return}
  if(ST.editId)S.styles=S.styles.map(x=>x.id===ST.editId?rec:x);else S.styles.push(rec);
- ST.editId=null;save('styles');V.styles();$('#st_fmsg').innerHTML='<span class="pos">&#10003; Style saved and ready for order integration.</span>'}
+ ST.editId=null;
+ const key=style.toLowerCase();let autoHit=0;
+ S.orders.forEach(ord=>{if(String(ord.style||'').trim().toLowerCase()===key&&applySpecToOrder(ord,rec))autoHit++});
+ save(...(autoHit?['styles','orders']:['styles']));
+ V.styles();
+ $('#st_fmsg').innerHTML=`<span class="pos">&#10003; Style <b>${esc(style)}</b> saved${autoHit?' ar oi style-er <b>'+autoHit+' ta missing order</b>-e consumption + yarn % auto-bosano hoyeche':''}.</span>`}
 function editStyleSpec(id){ST.editId=id;V.styles();window.scrollTo(0,0)}
 function delStyleSpec(id){const b=$('#stx'+id);if(b.dataset.a!=='1'){b.dataset.a='1';b.textContent='Sure?';return}S.styles=S.styles.filter(x=>x.id!==id);save('styles');V.styles()}
 function useStyleInOrder(id){const st=(S.styles||[]).find(x=>x.id===id);if(!st)return;EF.id=null;EF.prefill=Object.assign({},st);show('form')}
 function syncMissingOrdersFromStyles(){let hit=0;
- S.orders.forEach(o=>{const ref=findStyleSpec(o.style,o.id);if(!ref||ref._src!=='Style Library')return;let chg=false;
-  if(!o.cons&&ref.cons){o.cons=ref.cons;chg=true}
-  if(!YN.some(n=>o['y'+n])){YN.forEach(n=>{o['y'+n]=ref['y'+n]||'';o['p'+n]=ref['p'+n]||''});chg=true}
-  if(!o.desc&&ref.desc){o.desc=ref.desc;chg=true}
-  if(chg)hit++});
- if(hit){save('orders');IMSG=`<span class="pos">&#10003; ${hit} ta order-e Style Library theke consumption / yarn boshano hoyeche.</span>`}
+ S.orders.forEach(o=>{const ref=findStyleSpec(o.style,o.id);if(!ref)return;if(applySpecToOrder(o,ref))hit++});
+ if(hit){save('orders');IMSG=`<span class="pos">&#10003; ${hit} ta order-e consumption / yarn boshano hoyeche.</span>`}
  else IMSG='<span class="note">Update korar moto kono order pawa jayni (sob order-e agei data ache ba style mile ni).</span>';
  V.styles()}
 
