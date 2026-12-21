@@ -599,4 +599,46 @@ async function migrate(){if(!isAdmin)return;
 function storageCard(){return `<div class="c" style="margin-top:12px"><h3>Data storage</h3><p class="note">Sob data Google Sheet-e save hoy: <b>Dashboard_Orders</b>, <b>Dashboard_YarnPurchase</b>, <b>Dashboard_Settings</b>.</p><div class="row"><button class="g" onclick="reloadSheet()">Reload from Google Sheet</button><button class="g" onclick="migrate()">Purano data &rarr; Google Sheet</button></div></div>`}
 
 window.addEventListener('DOMContentLoaded',async()=>{try{DB=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);const{data,error}=await DB.auth.getSession();if(error)throw error;if(data.session){await startApp(data.session)}else{loginView()}DB.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session&&!currentUser){setTimeout(()=>startApp(session),0)}else if(event==='SIGNED_OUT'){currentUser=null;isAdmin=false;remoteReady=false;loginView('')}});setInterval(pollSheet,120000)}catch(e){loginView(e.message)}});
+</script><script>
+/* Add-on: order placement date search + Dept Summary (NOOS = NOOS + LIC) */
+const DS={basis:'ship',yr:'All',mo:'All',m:'tp',from:'',to:''};
+const opdIn=(o,f)=>(!f.from||(o.opd&&o.opd>=f.from))&&(!f.to||(o.opd&&o.opd<=f.to));
+DE.from='';DE.to='';
+
+/* Data Entry: order placement date From - To */
+const _rd=renderDataTable;
+renderDataTable=function(){orders();const full=ORD_CACHE;ORD_CACHE=full.filter(o=>opdIn(o,DE));try{_rd()}finally{ORD_CACHE=full}};
+const _vd=V.data;
+V.data=function(){_vd();$('#dq').closest('.bar').insertAdjacentHTML('beforeend',
+`<label>Order placed from<input type="date" value="${DE.from}" onchange="DE.from=this.value;DE.pg=0;renderDataTable()"></label><label>Order placed to<input type="date" value="${DE.to}" onchange="DE.to=this.value;DE.pg=0;renderDataTable()"></label><button class="g" onclick="DE.from='';DE.to='';V.data()">Clear dates</button>`)};
+
+/* Dept Summary tab */
+TABS.splice(1,0,['ds','Dept Summary']);
+function dsSet(k,v){DS[k]=v;V.ds()}
+V.ds=()=>{
+ const dk=o=>(DS.basis==='opd'?o.opd:o.ship)||'';
+ const grp=o=>{const d=String(o.dept||'').trim().toUpperCase();return d==='LIC'?'NOOS':['MAIN','NOOS','JUNIOR'].includes(d)?d:'Others'};
+ const base=orders().filter(o=>opdIn(o,DS));
+ const years=['All',...[...new Set(base.map(o=>dk(o).slice(0,4)).filter(Boolean))].sort()];
+ if(!years.includes(DS.yr))DS.yr='All';
+ const L=base.filter(o=>(DS.yr==='All'||dk(o).slice(0,4)===DS.yr)&&(DS.mo==='All'||MON[+dk(o).slice(5,7)-1]===DS.mo));
+ const G=['MAIN','NOOS','JUNIOR',...(L.some(o=>grp(o)==='Others')?['Others']:[])];
+ const val=(l,k)=>k==='n'?l.length:l.reduce((s,o)=>s+o[k],0);
+ const td=v=>`<td class="n">${nf(v)}</td>`;
+ const tot=(name,l)=>{const sh=l.filter(o=>o.act);return `<td>${name}</td>${td(l.length)}${td(val(l,'tp'))}${td(val(l,'usd'))}<td class="n">${sh.length?Math.round(sh.filter(o=>o.st==='On Time').length/sh.length*100)+'%':'-'}</td>`};
+ const top=G.map(g=>`<tr>${tot(g==='NOOS'?'NOOS (NOOS + LIC)':g,L.filter(o=>grp(o)===g))}</tr>`);
+ top.push(`<tr class="tot">${tot('Total',L)}</tr>`);
+ const line=(name,l,cls='')=>`<tr class="${cls}"><td>${name}</td>${G.map(g=>td(val(l.filter(o=>grp(o)===g),DS.m))).join('')}${td(val(l,DS.m))}</tr>`;
+ const rows=[];
+ [...new Set(L.map(o=>dk(o).slice(0,4)))].sort().forEach(y=>{
+  const yl=L.filter(o=>dk(o).slice(0,4)===y);
+  if(!y){rows.push(line('No date',yl));return}
+  [...new Set(yl.map(o=>dk(o).slice(5,7)))].sort().forEach(m=>rows.push(line(MON[+m-1]+' '+y,yl.filter(o=>dk(o).slice(5,7)===m))));
+  rows.push(line(y+' total',yl,'tot'))});
+ rows.push(line('Grand total',L,'tot'));
+ const pick=(k,opts)=>`<select onchange="dsSet('${k}',this.value)">${opts.map(([v,t])=>`<option value="${v}"${DS[k]===v?' selected':''}>${t}</option>`).join('')}</select>`;
+ const date=(k,t)=>`<label>${t}<input type="date" value="${DS[k]}" onchange="dsSet('${k}',this.value)"></label>`;
+ $('#main').innerHTML=`<div class="bar"><label>Month/year by${pick('basis',[['ship','Ship date'],['opd','Order placement date']])}</label><label>Year${pick('yr',years.map(y=>[y,y]))}</label><label>Month${pick('mo',['All',...MON].map(m=>[m,m]))}</label>${date('from','Order placed from')}${date('to','Order placed to')}<button class="g" onclick="DS.from='';DS.to='';V.ds()">Clear dates</button></div>
+<div class="c" style="margin-bottom:12px"><h3>All department summary</h3>${tbl(['Dept','Orders','Total pcs','Value (USD eq.)','On-time %'],top,[1,2,3,4])}</div>
+<div class="c"><div class="bar"><h3>Month &amp; year wise</h3><label>Show${pick('m',[['tp','Total pcs'],['n','Orders'],['usd','Value (USD eq.)']])}</label></div>${tbl(['Month',...G,'Total'],rows,G.map((g,i)=>i+1).concat(G.length+1))}</div>`};
 </script></body></html>
